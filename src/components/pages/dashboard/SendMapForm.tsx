@@ -28,7 +28,7 @@ export const SendMapForm: React.FC<{
   onsendQr: (origin: string, destination: string) => void;
 }> = ({ onSend, onsendQr }) => {
   const { isLoaded } = useJsApiLoader({
-    googleMapsApiKey: "AIzaSyBB5xoUCTVJoyYUy-4r7LAySR8SpfaVsHA",
+    googleMapsApiKey: process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY || "",
     libraries: libraries,
     language: "en",
   });

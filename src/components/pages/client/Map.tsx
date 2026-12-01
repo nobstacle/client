@@ -7,7 +7,7 @@ import React, {  useEffect, useState  } from "react";
 import SafeContentFrame from "./SafeContentFrame";
 
 const center = { lat: 45.90458978842966, lng: -103.64974223855128 };
-const GOOGLE_MAPS_API_KEY = "AIzaSyBB5xoUCTVJoyYUy-4r7LAySR8SpfaVsHA";
+const GOOGLE_MAPS_API_KEY = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY || "";
 
 const SimpleMap: React.FC<{
   origin: string;

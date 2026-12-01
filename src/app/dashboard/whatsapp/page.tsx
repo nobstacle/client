@@ -3,7 +3,7 @@ import React, { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallba
 import {
     Table, Tag, Card, Input, message, Button, Space, Select, Modal,
     Tabs, Upload, Steps, Form, Progress, Badge, Tooltip,
-    Row, Col, Avatar, Popconfirm, DatePicker, Alert, Empty, Popover
+    Row, Col, Avatar, Popconfirm, DatePicker, Alert, Empty, Popover, Spin
 } from "antd";
 import type { UploadFile } from "antd/es/upload/interface";
 import {
@@ -151,6 +151,7 @@ interface Campaign {
     name: string;
     templateId: number;
     templateName: string;
+    templateCategory?: string;
     contactListId: number;
     contactListName: string;
     contactListIds?: number[];
@@ -164,6 +165,13 @@ interface Campaign {
         sent: number;
         delivered: number;
         failed: number;
+    };
+    cost?: {
+        estimatedCostUsd: number;
+        billableCount: number;
+        unitRateUsd: number;
+        currency: "USD";
+        category: string;
     };
     createdAt: string;
     updatedAt?: string;
@@ -191,6 +199,12 @@ interface CampaignStats {
     totalDelivered: number;
     totalFailed: number;
     deliveryRate: string;
+    totalCampaignCostUsd?: number;
+    totalInboxCostUsd?: number;
+    totalCostUsd?: number;
+    billableMessagesCount?: number;
+    freeServiceMessagesCount?: number;
+    currency?: "USD";
 }
 
 interface MetaPhoneDetails {
@@ -234,6 +248,26 @@ const defaultCampaignStats: CampaignStats = {
     totalDelivered: 0,
     totalFailed: 0,
     deliveryRate: "0%",
+    totalCampaignCostUsd: 0,
+    totalInboxCostUsd: 0,
+    totalCostUsd: 0,
+    billableMessagesCount: 0,
+    freeServiceMessagesCount: 0,
+    currency: "USD",
+};
+
+const DEFAULT_USD_RATE_BY_CATEGORY: Record<string, number> = {
+    marketing: 0.0499,
+    utility: 0.0157,
+    authentication: 0.0157,
+    service: 0,
+};
+
+const formatUsdCost = (amount?: number | null): string => {
+    const val = Number(amount ?? 0);
+    if (!Number.isFinite(val) || val <= 0) return "$0.00";
+    if (val < 0.01) return `$${val.toFixed(4)}`;
+    return `$${val.toFixed(2)}`;
 };
 
 // Meta Embedded Signup popup wizard or direct OAuth login
@@ -937,7 +971,7 @@ const truncateReason = (reason: string, limit = 72) => (
 );
 
 export default function WhatsAppPage() {
-    const { data: session } = useSession();
+    const { data: session, status: sessionStatus } = useSession();
     const token = session?.user?.backendTokens?.at;
 
     const [activeTab, setActiveTab] = useState("inbox");
@@ -949,6 +983,7 @@ export default function WhatsAppPage() {
         connected: false,
         hasAccessToken: false,
     });
+    const [metaStatusLoaded, setMetaStatusLoaded] = useState(false);
     const [connectingMeta, setConnectingMeta] = useState(false);
     const [checkingMetaStatus, setCheckingMetaStatus] = useState(false);
     const [selectingPhoneNumber, setSelectingPhoneNumber] = useState(false);
@@ -971,6 +1006,8 @@ export default function WhatsAppPage() {
     }, []);
 
     const metaConnected = metaConnection.connected;
+    const isCheckingInitialConnection =
+        sessionStatus === "loading" || (Boolean(token) && !metaStatusLoaded);
     const metaWabaLinked = Boolean(metaConnection.wabaLinked || (metaConnection.businessAccountId && metaConnection.hasAccessToken));
     const isDisplayNamePending = Boolean(
         metaConnected
@@ -1163,9 +1200,13 @@ export default function WhatsAppPage() {
     };
 
     const loadMetaSettings = async () => {
-        const response = await apiRequest<MetaConnectionStatus>("/whatsapp/settings");
-        setMetaConnection(response);
-        return response;
+        try {
+            const response = await apiRequest<MetaConnectionStatus>("/whatsapp/settings");
+            setMetaConnection(response);
+            return response;
+        } finally {
+            setMetaStatusLoaded(true);
+        }
     };
 
     const handleManualCheckStatus = async () => {
@@ -1705,9 +1746,15 @@ export default function WhatsAppPage() {
     };
 
     useEffect(() => {
-        void loadAll();
+        if (sessionStatus === "unauthenticated") {
+            setMetaStatusLoaded(true);
+            return;
+        }
+        if (token) {
+            void loadAll();
+        }
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [token]);
+    }, [token, sessionStatus]);
 
     const editingContactListIdRef = useRef<number | null>(editingContactListId);
     useEffect(() => {
@@ -3207,6 +3254,28 @@ export default function WhatsAppPage() {
             ),
         },
         {
+            title: "Est. Cost",
+            key: "cost",
+            render: (_: any, record: Campaign) => {
+                const costUsd = record.cost?.estimatedCostUsd ?? 0;
+                const billable = record.cost?.billableCount ?? record.stats.sent;
+                const category = record.cost?.category || record.templateCategory || "marketing";
+                const unitRate = record.cost?.unitRateUsd ?? (DEFAULT_USD_RATE_BY_CATEGORY[category] ?? 0.0499);
+                return (
+                    <Tooltip
+                        title={`Estimated Meta Cloud API cost (${category}): ${billable} billable message${billable === 1 ? "" : "s"} × avg ${formatUsdCost(unitRate)}/msg`}
+                    >
+                        <div className="text-xs font-semibold text-emerald-700 whitespace-nowrap">
+                            {formatUsdCost(costUsd)}
+                            <div className="text-[10px] font-normal text-gray-400 capitalize">
+                                {category}
+                            </div>
+                        </div>
+                    </Tooltip>
+                );
+            },
+        },
+        {
             title: "Date", key: "date",
             render: (_: any, record: Campaign) => (
                 <div className="text-xs">
@@ -3335,7 +3404,12 @@ export default function WhatsAppPage() {
                 </div>
             )}
 
-            {campaignStep === 3 && (
+            {campaignStep === 3 && (() => {
+                const chosenTemplate = templates.find((t) => t.id === campaignForm.templateId);
+                const category = chosenTemplate?.category || "marketing";
+                const unitRate = DEFAULT_USD_RATE_BY_CATEGORY[category] ?? 0.0499;
+                const estimatedTotal = selectedCampaignRecipientCount * unitRate;
+                return (
                 <div className="space-y-4">
                     <div className="text-sm font-semibold text-gray-700 mb-3">Campaign Summary</div>
                     <div className="space-y-2">
@@ -3343,9 +3417,14 @@ export default function WhatsAppPage() {
                             { label: "Campaign Name", value: campaignForm.name || "Unnamed Campaign" },
                             { label: "Contact Lists", value: selectedCampaignContactListNames.join(", ") || "-" },
                             { label: "Template", value: campaignForm.templateName || "-" },
+                            { label: "Template Category", value: category.charAt(0).toUpperCase() + category.slice(1) },
                             { label: "Send Type", value: campaignForm.sendType === "schedule" ? "Scheduled" : "Immediately" },
                             { label: "Scheduled At", value: campaignForm.scheduledAt ? campaignForm.scheduledAt.format("MMM DD, YYYY HH:mm") : "-" },
                             { label: "Total Recipients", value: selectedCampaignRecipientCount },
+                            {
+                                label: "Estimated Cost (USD)",
+                                value: `${formatUsdCost(estimatedTotal)} (~${formatUsdCost(unitRate)}/msg)`,
+                            },
                         ].map(item => (
                             <div key={item.label} className="flex justify-between py-2 border-b border-gray-100">
                                 <span className="text-gray-500 text-sm">{item.label}</span>
@@ -3353,8 +3432,12 @@ export default function WhatsAppPage() {
                             </div>
                         ))}
                     </div>
+                    <div className="text-[11px] text-gray-400">
+                        Estimate is based on Meta WhatsApp Cloud API per-message rates; actual Meta billing varies by recipient country code.
+                    </div>
                 </div>
-            )}
+                );
+            })()}
 
             <div className="flex justify-between mt-6">
                 <Button disabled={campaignStep === 0} onClick={() => setCampaignStep(s => s - 1)}>Back</Button>
@@ -3433,9 +3516,9 @@ export default function WhatsAppPage() {
     ];
 
     return (
-        <div className="min-h-screen p-3 sm:p-4" style={{ background: "linear-gradient(135deg, #f0f7ff 0%, #f5f5f5 100%)" }}>
-            <div className="mx-auto space-y-3" style={{ maxWidth: 1500 }}>
-                {!metaConnected && !metaWabaLinked && !metaConnection.hasAccessToken && (
+        <div className="min-h-screen min-w-0 overflow-x-hidden p-3 sm:p-4" style={{ background: "linear-gradient(135deg, #f0f7ff 0%, #f5f5f5 100%)" }}>
+            <div className="mx-auto space-y-3 min-w-0" style={{ maxWidth: 1500 }}>
+                {!isCheckingInitialConnection && !metaConnected && !metaWabaLinked && !metaConnection.hasAccessToken && (
                     <Alert
                         message="Connect your Hotel's WhatsApp Account (No System User Required)"
                         description="Connect via Partner Business Sharing (enter only your WABA ID after sharing access in Meta Business Settings) or sign in directly with Meta OAuth."
@@ -3476,7 +3559,7 @@ export default function WhatsAppPage() {
                     />
                 )}
 
-                {!metaConnected && !metaWabaLinked && metaConnection.hasAccessToken && (
+                {!isCheckingInitialConnection && !metaConnected && !metaWabaLinked && metaConnection.hasAccessToken && (
                     <Alert
                         message="Meta Login Authenticated — Link Your WhatsApp Business Account (WABA) ID"
                         description={
@@ -3544,7 +3627,7 @@ export default function WhatsAppPage() {
                     />
                 )}
 
-                {!metaConnected && metaWabaLinked && (
+                {!isCheckingInitialConnection && !metaConnected && metaWabaLinked && (
                     <Alert
                         message={`WhatsApp Business Account Linked (WABA ID: ${metaConnection.businessAccountId}) — Phone Number Required`}
                         description={
@@ -3773,7 +3856,12 @@ export default function WhatsAppPage() {
                                 ) : null}
 
                                 {/* Meta Connection Status */}
-                                {!metaConnected && !metaWabaLinked ? (
+                                {isCheckingInitialConnection ? (
+                                    <Tag color="blue" className="px-2.5 py-0.5 text-xs font-medium inline-flex items-center gap-1.5 m-0">
+                                        <SyncOutlined spin className="text-xs" />
+                                        <span>Checking Connection...</span>
+                                    </Tag>
+                                ) : !metaConnected && !metaWabaLinked ? (
                                     <Tag color="orange" className="px-2.5 py-0.5 text-xs font-medium m-0">
                                         Meta Not Connected
                                     </Tag>
@@ -3832,7 +3920,7 @@ export default function WhatsAppPage() {
                                 )}
 
                                 {/* Connect / Update / Disconnect */}
-                                {metaConnected || metaWabaLinked || metaConnection.hasAccessToken ? (
+                                {isCheckingInitialConnection ? null : metaConnected || metaWabaLinked || metaConnection.hasAccessToken ? (
                                     <>
                                         <Tooltip title="Update WABA, Phone Number, or Access Token without deleting templates or conversations">
                                             <Button
@@ -3943,12 +4031,13 @@ export default function WhatsAppPage() {
                             }
                             key="inbox"
                         >
-                            <div className="p-0 sm:p-2">
+                            <div className="p-0 sm:p-2 min-w-0 overflow-hidden">
                                 <WhatsappInbox
                                     token={token}
                                     apiUrl={API_URL}
                                     currentUserId={session?.user?.id ? Number(session.user.id) : undefined}
                                     metaConnected={metaConnected}
+                                    loadingConnection={isCheckingInitialConnection}
                                     onNavigateToTemplates={handleNavigateToTemplates}
                                     onUnresolvedCountChange={handleUnresolvedCountChange}
                                 />
@@ -4032,7 +4121,12 @@ export default function WhatsAppPage() {
                             key="templates"
                         >
                             <div className="p-6">
-                                {!metaConnected ? (
+                                {isCheckingInitialConnection ? (
+                                    <div className="flex flex-col items-center justify-center p-12 text-center bg-gray-50 rounded-2xl border border-gray-100">
+                                        <Spin size="large" />
+                                        <div className="text-sm text-gray-500 mt-3">Connecting to WhatsApp Business...</div>
+                                    </div>
+                                ) : !metaConnected ? (
                                     <div className="flex flex-col items-center justify-center p-12 text-center bg-gray-50 rounded-2xl border border-gray-100">
                                         <div className="w-16 h-16 rounded-2xl bg-purple-50 text-purple-600 flex items-center justify-center mb-4 text-3xl shadow-sm">
                                             <FileTextOutlined />
@@ -4117,7 +4211,12 @@ export default function WhatsAppPage() {
                             key="campaigns"
                         >
                             <div className="p-6">
-                                {!metaConnected ? (
+                                {isCheckingInitialConnection ? (
+                                    <div className="flex flex-col items-center justify-center p-12 text-center bg-gray-50 rounded-2xl border border-gray-100">
+                                        <Spin size="large" />
+                                        <div className="text-sm text-gray-500 mt-3">Connecting to WhatsApp Business...</div>
+                                    </div>
+                                ) : !metaConnected ? (
                                     <div className="flex flex-col items-center justify-center p-12 text-center bg-gray-50 rounded-2xl border border-gray-100">
                                         <div className="w-16 h-16 rounded-2xl bg-orange-50 text-orange-600 flex items-center justify-center mb-4 text-3xl shadow-sm">
                                             <SendOutlined />
@@ -4141,16 +4240,63 @@ export default function WhatsAppPage() {
                                         </Button>
                                     </div>
                                 ) : (
-                                    <Table
-                                        rowKey="id"
-                                        columns={campaignColumns}
-                                        dataSource={campaigns}
-                                        pagination={false}
-                                        size="small"
-                                        bordered={false}
-                                        scroll={{ x: 900 }}
-                                        loading={loading}
-                                    />
+                                    <div className="space-y-4">
+                                        {/* Cost & Delivery Summary Strip */}
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                                            <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-3">
+                                                <div className="flex items-center justify-between text-xs font-medium text-emerald-800">
+                                                    <span>Total Est. Spend (USD)</span>
+                                                    <Tooltip title="Estimated Meta WhatsApp Cloud API charges across all campaigns and direct Inbox templates, calculated by template category and recipient country code. Freeform replies inside the 24h customer service window are $0.00.">
+                                                        <InfoCircleOutlined className="text-emerald-600 cursor-pointer" />
+                                                    </Tooltip>
+                                                </div>
+                                                <div className="mt-1 text-2xl font-bold text-emerald-700">
+                                                    {formatUsdCost(stats.totalCostUsd)}
+                                                </div>
+                                                <div className="text-[11px] text-emerald-700/80 mt-0.5">
+                                                    {stats.billableMessagesCount ?? stats.totalSent} billable · {stats.freeServiceMessagesCount ?? 0} free 24h replies
+                                                </div>
+                                            </div>
+                                            <div className="rounded-xl border border-blue-200 bg-blue-50/70 px-4 py-3">
+                                                <div className="text-xs font-medium text-blue-800">Campaigns Est. Cost</div>
+                                                <div className="mt-1 text-2xl font-bold text-blue-700">
+                                                    {formatUsdCost(stats.totalCampaignCostUsd)}
+                                                </div>
+                                                <div className="text-[11px] text-blue-700/80 mt-0.5">
+                                                    {stats.totalCampaigns} campaign{stats.totalCampaigns === 1 ? "" : "s"} · {stats.totalSent} sent
+                                                </div>
+                                            </div>
+                                            <div className="rounded-xl border border-purple-200 bg-purple-50/70 px-4 py-3">
+                                                <div className="text-xs font-medium text-purple-800">Inbox Templates Est. Cost</div>
+                                                <div className="mt-1 text-2xl font-bold text-purple-700">
+                                                    {formatUsdCost(stats.totalInboxCostUsd)}
+                                                </div>
+                                                <div className="text-[11px] text-purple-700/80 mt-0.5">
+                                                    24h service window replies are $0.00
+                                                </div>
+                                            </div>
+                                            <div className="rounded-xl border border-orange-200 bg-orange-50/70 px-4 py-3">
+                                                <div className="text-xs font-medium text-orange-800">Delivery Rate</div>
+                                                <div className="mt-1 text-2xl font-bold text-orange-700">
+                                                    {stats.deliveryRate}
+                                                </div>
+                                                <div className="text-[11px] text-orange-700/80 mt-0.5">
+                                                    {stats.totalDelivered} delivered · {stats.totalFailed} failed
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        <Table
+                                            rowKey="id"
+                                            columns={campaignColumns}
+                                            dataSource={campaigns}
+                                            pagination={false}
+                                            size="small"
+                                            bordered={false}
+                                            scroll={{ x: 960 }}
+                                            loading={loading}
+                                        />
+                                    </div>
                                 )}
                             </div>
                         </TabPane>
@@ -5334,11 +5480,17 @@ export default function WhatsAppPage() {
                                 <StatusTag status={selectedCampaignReport.status} />
                             </div>
 
-                            <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-3">
+                            <div className="mt-4 grid grid-cols-2 gap-3 md:grid-cols-4">
                                 {[
                                     { label: "Sent", value: selectedCampaignReport.stats.sent, color: "#1677ff", bg: "#e6f4ff" },
                                     { label: "Delivered", value: selectedCampaignReport.stats.delivered, color: "#389e0d", bg: "#f6ffed" },
                                     { label: "Failed", value: selectedCampaignReport.stats.failed, color: "#cf1322", bg: "#fff1f0" },
+                                    {
+                                        label: `Est. Cost (${selectedCampaignReport.cost?.category || selectedCampaignReport.templateCategory || "marketing"})`,
+                                        value: formatUsdCost(selectedCampaignReport.cost?.estimatedCostUsd),
+                                        color: "#047857",
+                                        bg: "#ecfdf5",
+                                    },
                                 ].map((item) => (
                                     <div
                                         key={item.label}

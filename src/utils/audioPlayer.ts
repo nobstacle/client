@@ -25,6 +25,8 @@ class TranslatedAudioPlayer {
   private listeners = new Set<PlaybackListener>();
   private blockedListeners = new Set<BlockedListener>();
   private audioUnlocked = false;
+  private unlockInFlight = false;
+  private micCapturing = false;
   private pendingBlockedItem: PlayTranslatedAudioOptions | null = null;
   private globalListenersAttached = false;
 
@@ -68,7 +70,16 @@ class TranslatedAudioPlayer {
     if (typeof window === "undefined" || this.globalListenersAttached) return;
     this.globalListenersAttached = true;
 
-    const handleUserGesture = () => {
+    const handleUserGesture = (event: Event) => {
+      // Never trigger playback AudioContext / HTMLAudioElement.play() on microphone button taps
+      // or while microphone capture is active — doing so in the same gesture causes an iOS
+      // AVAudioSession Playback/PlayAndRecord conflict in embedded WebViews like Neorcha.
+      if (this.micCapturing) return;
+      const target = event?.target as Element | null;
+      if (target && typeof target.closest === "function" && target.closest('[data-mic-button="true"]')) {
+        return;
+      }
+
       this.unlockAudio();
       if (this.pendingBlockedItem && !this.isPlaying) {
         const pending = this.pendingBlockedItem;
@@ -86,8 +97,24 @@ class TranslatedAudioPlayer {
     });
   }
 
+  setMicCapturing(active: boolean) {
+    this.micCapturing = active;
+  }
+
+  prepareForMicCapture() {
+    this.micCapturing = true;
+    try {
+      this.stopAll();
+    } catch {}
+    if (this.audioCtx && this.audioCtx.state === "running") {
+      try {
+        this.audioCtx.suspend().catch(() => {});
+      } catch {}
+    }
+  }
+
   unlockAudio() {
-    if (typeof window === "undefined") return;
+    if (typeof window === "undefined" || this.micCapturing) return;
     this.attachGlobalUnlockListeners();
 
     try {
@@ -96,7 +123,7 @@ class TranslatedAudioPlayer {
         ctx.resume().catch(() => {});
       }
 
-      if (!this.audioUnlocked) {
+      if (!this.audioUnlocked && !this.unlockInFlight) {
         // Play a tiny silent buffer through WebAudio
         if (ctx) {
           try {
@@ -111,6 +138,7 @@ class TranslatedAudioPlayer {
         // Warm up shared HTMLAudioElement
         const audio = this.getOrCreateSharedAudio();
         if (audio && !this.isPlaying) {
+          this.unlockInFlight = true;
           audio.src = SILENT_WAV_DATA_URL;
           audio.volume = 0.01;
           const p = audio.play();
@@ -120,13 +148,18 @@ class TranslatedAudioPlayer {
               audio.currentTime = 0;
               audio.volume = 1;
               this.audioUnlocked = true;
+              this.unlockInFlight = false;
             }).catch(() => {
               audio.volume = 1;
+              this.unlockInFlight = false;
             });
+          } else {
+            this.unlockInFlight = false;
           }
         }
       }
     } catch {
+      this.unlockInFlight = false;
       // Ignore audio unlock errors
     }
   }

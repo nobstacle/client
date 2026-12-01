@@ -125,6 +125,49 @@ const ALLOWED_IFRAME_ORIGINS = Isproduction
   ? ['https://nobstacle.com', 'https://www.nobstacle.com']
   : ['http://localhost:3000', 'http://localhost:3001'];
 
+/**
+ * Sanitizes HTML received from iframe/extension messages before inserting into host DOM
+ * to prevent DOM XSS escalation onto third-party pages while preserving layout & data-* attributes.
+ */
+function sanitizeExtensionHtml(rawHtml) {
+  if (!rawHtml || typeof rawHtml !== 'string') return '';
+  try {
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(rawHtml, 'text/html');
+    const blockedTags = new Set(['script', 'iframe', 'object', 'embed', 'base', 'meta', 'link']);
+
+    const clean = (root) => {
+      for (const node of Array.from(root.childNodes)) {
+        if (node.nodeType === Node.ELEMENT_NODE) {
+          const tag = node.tagName.toLowerCase();
+          if (blockedTags.has(tag)) {
+            node.remove();
+            continue;
+          }
+          for (const attr of Array.from(node.attributes)) {
+            const name = attr.name.toLowerCase();
+            const val = String(attr.value || '').replace(/[\u0000-\u0020]+/g, '').toLowerCase();
+            if (name.startsWith('on')) {
+              node.removeAttribute(attr.name);
+            } else if (
+              (name === 'href' || name === 'src' || name === 'action' || name === 'formaction') &&
+              (val.startsWith('javascript:') || val.startsWith('vbscript:') || val.startsWith('data:text/html'))
+            ) {
+              node.removeAttribute(attr.name);
+            }
+          }
+          clean(node);
+        }
+      }
+    };
+
+    clean(doc.body);
+    return doc.body.innerHTML;
+  } catch {
+    return '';
+  }
+}
+
 // if (typeof window.nobstacleOriginalMargin === 'undefined') {
 //   window.nobstacleOriginalMargin = parseInt(getComputedStyle(document.body).marginTop) || 0;
 // }
@@ -1106,7 +1149,8 @@ function updateDebugAuth(hasAuth, count, tokenPreview = '') {
 
   const tokenEl = document.getElementById('token-preview');
   if (tokenEl && tokenPreview) {
-    tokenEl.innerHTML = `Token: ${tokenPreview.substring(0, 40)}...`;
+    // Never write raw auth token material into the third-party host page DOM
+    tokenEl.textContent = 'Token: [REDACTED]';
   }
 }
 
@@ -1832,7 +1876,7 @@ function createChatPopup(content) {
     flex-direction: column !important;
   `;
 
-  popup.innerHTML = content.html;
+  popup.innerHTML = sanitizeExtensionHtml(content.html);
   document.body.appendChild(popup);
 
   setTimeout(() => {
@@ -1955,7 +1999,7 @@ function createSearchDropdown(content) {
     animation: slideDown 0.2s ease-out !important;
   `;
 
-  dropdown.innerHTML = content.html;
+  dropdown.innerHTML = sanitizeExtensionHtml(content.html);
   document.body.appendChild(dropdown);
 
   setTimeout(() => {
@@ -2438,7 +2482,7 @@ async function injectHeader() {
     font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif !important;
   `;
 
-      dropdown.innerHTML = content.html;
+      dropdown.innerHTML = sanitizeExtensionHtml(content.html);
       document.body.appendChild(dropdown);
 
       // Setup event listeners
@@ -2745,7 +2789,7 @@ async function injectHeader() {
         if (popup) {
           const messagesContainer = popup.querySelector('#chat-messages-container');
           if (messagesContainer) {
-            messagesContainer.innerHTML = event.data.html;
+            messagesContainer.innerHTML = sanitizeExtensionHtml(event.data.html);
             messagesContainer.scrollTop = messagesContainer.scrollHeight;
           }
         }
@@ -3182,7 +3226,7 @@ async function injectHeader() {
       if (event.data.type === 'UPDATE_FORM_PREFILL_MODAL_CONTENT') {
         const modalContainer = document.getElementById('modal-iframe-container');
         if (modalContainer) {
-          modalContainer.innerHTML = event.data.html;
+          modalContainer.innerHTML = sanitizeExtensionHtml(event.data.html);
           addDebugLog('✓ Form modal content updated');
 
           // IMPORTANT: Attach event listeners AFTER HTML is inserted

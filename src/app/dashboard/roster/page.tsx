@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { sanitizeHtml } from "@/lib/sanitizeHtml";
 import {
     Alert,
     Badge,
@@ -3689,7 +3690,7 @@ export default function RosterPage() {
                                                       ? "text-emerald-700"
                                                       : "text-slate-700"
                                             }
-                                            dangerouslySetInnerHTML={{ __html: f.html }}
+                                            dangerouslySetInnerHTML={{ __html: sanitizeHtml(f.html) }}
                                         />
                                     ))}
                                 </ul>

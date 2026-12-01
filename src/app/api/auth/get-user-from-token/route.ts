@@ -5,25 +5,47 @@ import { decode } from "next-auth/jwt";
 
 export async function POST(req: NextRequest) {
   try {
+    // Reject cross-origin calls from untrusted websites
+    const origin = req.headers.get("origin");
+    if (origin) {
+      const isTrusted =
+        origin === "https://nobstacle.com" ||
+        origin === "https://www.nobstacle.com" ||
+        origin.startsWith("chrome-extension://") ||
+        (process.env.NODE_ENV !== "production" &&
+          (origin.startsWith("http://localhost:") || origin.startsWith("http://127.0.0.1:")));
+      if (!isTrusted) {
+        return NextResponse.json(
+          { authenticated: false, error: "Origin not allowed" },
+          { status: 403 }
+        );
+      }
+    }
+
     const { sessionToken } = await req.json();
     
-    if (!sessionToken) {
+    if (!sessionToken || typeof sessionToken !== "string") {
       return NextResponse.json({ 
         authenticated: false, 
         error: 'No session token provided' 
       }, { status: 401 });
     }
 
-    console.log('[get-user-from-token] Decoding token...');
+    const secret = process.env.NEXTAUTH_SECRET;
+    if (!secret && process.env.NODE_ENV === "production") {
+      return NextResponse.json(
+        { authenticated: false, error: "Server authentication misconfigured" },
+        { status: 500 }
+      );
+    }
 
     // Decode the JWE token
     const decoded = await decode({
       token: sessionToken,
-      secret: process.env.NEXTAUTH_SECRET!,
+      secret: secret || "dev-only-insecure-secret-do-not-use-in-prod",
     });
 
     if (!decoded) {
-      console.log('[get-user-from-token] Failed to decode');
       return NextResponse.json({ 
         authenticated: false,
         error: 'Invalid session token'
@@ -33,29 +55,36 @@ export async function POST(req: NextRequest) {
     // Check expiration
     const exp = typeof decoded.exp === 'string' ? parseInt(decoded.exp, 10) : Number(decoded.exp);
     if (exp && exp * 1000 < Date.now()) {
-      console.log('[get-user-from-token] Token expired');
       return NextResponse.json({ 
         authenticated: false,
         error: 'Session expired'
       }, { status: 401 });
     }
 
-    // Extract user - your token structure has user nested
-    const user = decoded.user;
+    const user: any = decoded.user;
 
     if (!user) {
-      console.log('[get-user-from-token] No user in token');
       return NextResponse.json({ 
         authenticated: false,
         error: 'No user data in token'
       }, { status: 401 });
     }
 
-    return NextResponse.json({
-      authenticated: true,
-      user: user, // This includes backendTokens
-      backendTokens: user.backendTokens // Make it explicit
-    });
+    // Never expose long-lived refresh token (rtc / rt) out of the encrypted NextAuth JWE boundary
+    const { rtc: _rtc, rt: _rt, ...safeBackendTokens } = user.backendTokens || {};
+    const safeUser = {
+      ...user,
+      backendTokens: safeBackendTokens,
+    };
+
+    return NextResponse.json(
+      {
+        authenticated: true,
+        user: safeUser,
+        backendTokens: safeBackendTokens,
+      },
+      { headers: { "Cache-Control": "no-store" } }
+    );
 
   } catch (error) {
     console.error('[get-user-from-token] Error:', error instanceof Error ? error.message : 'Unknown error');

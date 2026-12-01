@@ -98,7 +98,15 @@ export const nobstacleBackendApiInstance = async <T>(
     headers: Object.keys(mergedHeaders).length > 0 ? mergedHeaders : undefined,
     cancelToken: source.token,
     withCredentials: true,
-  }).then(({ data }) => data);
+  })
+    .then(({ data }) => data)
+    .catch((err) => {
+      // Immediately evict cached session on 401 to prevent stale token reuse on shared reception desks
+      if (err?.response?.status === 401) {
+        invalidateSessionCache();
+      }
+      throw err;
+    });
 
   // @ts-ignore
   promise.cancel = () => {

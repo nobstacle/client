@@ -14,40 +14,37 @@ export async function GET(req: NextRequest) {
     process.env.NEXT_PUBLIC_BACKEND_URL ||
     "http://localhost:3001";
 
-  console.log("[PairingLogin] START — token:", token);
-  console.log("[PairingLogin] backendUrl:", backendUrl);
+  const safeToken = token?.trim() || "";
+  const maskedToken = safeToken ? `${safeToken.slice(0, 6)}***` : "(empty)";
+  console.log("[PairingLogin] START — token:", maskedToken);
 
-  if (!token) {
+  // Strictly validate pairing token format to prevent path traversal / SSRF in backend fetch URLs
+  if (!safeToken || !/^[0-9a-fA-F-]{16,128}$/.test(safeToken)) {
     return redirectWithError(req, "missing_token");
   }
 
+  const encodedTokenParam = encodeURIComponent(safeToken);
+
   try {
     // ── Step 1: Validate pairing token ──────────────────────────────────────
-    const validateUrl = `${backendUrl}/api/v1/pairing/validate/${token}`;
-    console.log("[PairingLogin] Step 1 — GET", validateUrl);
-
+    const validateUrl = `${backendUrl}/api/v1/pairing/validate/${encodedTokenParam}`;
     const validateRes = await fetch(validateUrl, { cache: "no-store" });
-    console.log("[PairingLogin] Step 1 status:", validateRes.status);
 
     if (!validateRes.ok) {
-      console.error("[PairingLogin] Step 1 failed:", await validateRes.text());
+      console.error("[PairingLogin] Step 1 failed:", validateRes.status);
       return redirectWithError(req, "pairing_expired");
     }
 
     const session = await validateRes.json();
-    console.log("[PairingLogin] Step 1 raw response:", JSON.stringify(session));
 
     // Guard: validate returned {} due to missing res.send() in controller
     if (!session || typeof session.stationNo === "undefined") {
-      console.error("[PairingLogin] Step 1 returned empty/invalid session:", JSON.stringify(session));
+      console.error("[PairingLogin] Step 1 returned empty/invalid session");
       return redirectWithError(req, "pairing_expired");
     }
 
-    console.log("[PairingLogin] Step 1 OK — stationNo:", session.stationNo);
-
     // ── Step 2: Exchange for guest JWT ───────────────────────────────────────
-    const guestTokenUrl = `${backendUrl}/api/v1/pairing/guest-token/${token}`;
-    console.log("[PairingLogin] Step 2 — POST", guestTokenUrl);
+    const guestTokenUrl = `${backendUrl}/api/v1/pairing/guest-token/${encodedTokenParam}`;
 
     const guestTokenRes = await fetch(guestTokenUrl, {
       method: "POST",
@@ -57,21 +54,17 @@ export async function GET(req: NextRequest) {
       body: JSON.stringify({}),
       cache: "no-store",
     });
-    console.log("[PairingLogin] Step 2 status:", guestTokenRes.status);
 
     if (!guestTokenRes.ok) {
-      console.error("[PairingLogin] Step 2 failed:", await guestTokenRes.text());
+      console.error("[PairingLogin] Step 2 failed:", guestTokenRes.status);
       return redirectWithError(req, "pairing_failed");
     }
 
     const guestTokenBody = await guestTokenRes.json();
-    console.log("[PairingLogin] Step 2 raw response keys:", Object.keys(guestTokenBody || {}));
-
     const { accessToken, user } = guestTokenBody;
-    console.log("[PairingLogin] Step 2 — user:", user?.email, "| accessToken:", !!accessToken);
 
     if (!accessToken || !user) {
-      console.error("[PairingLogin] Step 2 missing fields:", JSON.stringify(guestTokenBody));
+      console.error("[PairingLogin] Step 2 missing required fields");
       return redirectWithError(req, "pairing_failed");
     }
 

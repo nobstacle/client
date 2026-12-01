@@ -116,7 +116,7 @@ export const authOptions: AuthOptions = {
         ? "__Secure-next-auth.callback-url"
         : "next-auth.callback-url",
       options: {
-        sameSite: process.env.NODE_ENV === "production" ? "none" : "lax",
+        sameSite: "lax",
         path: "/",
         secure: process.env.NODE_ENV === "production",
       },
@@ -127,7 +127,7 @@ export const authOptions: AuthOptions = {
         : "next-auth.csrf-token",
       options: {
         httpOnly: true,
-        sameSite: process.env.NODE_ENV === "production" ? "none" : "lax",
+        sameSite: "lax",
         path: "/",
         secure: process.env.NODE_ENV === "production",
       },
@@ -204,10 +204,31 @@ export const authOptions: AuthOptions = {
         return { ...session, user: null as any };
       }
 
-      session.user = token.user;
-      session.user.backendTokens = token.user.backendTokens;
+      // Keep refresh token (rtc) strictly server-side inside the encrypted NextAuth JWT
+      const { rtc: _rtc, rt: _rt, ...safeBackendTokens } =
+        ((token.user.backendTokens || {}) as Record<string, any>);
+      session.user = {
+        ...token.user,
+        backendTokens: safeBackendTokens as any,
+      };
 
       return session;
+    },
+
+    async redirect({ url, baseUrl }) {
+      // Strictly prevent open redirects (block protocol-relative //evil.com and external hosts)
+      if (/^\/(?!\/)[^\\]*$/.test(url)) {
+        return `${baseUrl}${url}`;
+      }
+      try {
+        const parsed = new URL(url);
+        if (parsed.origin === new URL(baseUrl).origin) {
+          return parsed.toString();
+        }
+      } catch {
+        // invalid URL falls back to baseUrl
+      }
+      return baseUrl;
     },
   },
 
@@ -219,8 +240,11 @@ export const authOptions: AuthOptions = {
   },
 
   events: {
-    async signOut(message) {
-      console.log("User signed out:", message);
+    async signOut(message: any) {
+      console.log("User signed out:", {
+        userId: message?.token?.user?.id ?? null,
+        timestamp: new Date().toISOString(),
+      });
     },
   },
 };

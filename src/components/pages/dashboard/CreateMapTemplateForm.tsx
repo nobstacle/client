@@ -56,7 +56,7 @@ export const CreateMapsTemplateForm: React.FC<{
 }> = ({ cb }) => {
   const queryClient = useQueryClient();
   const { isLoaded } = useJsApiLoader({
-    googleMapsApiKey: "AIzaSyBB5xoUCTVJoyYUy-4r7LAySR8SpfaVsHA",
+    googleMapsApiKey: process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY || "",
     libraries: libraries,
     language: "en",
   });

@@ -87,9 +87,18 @@ export async function middleware(req: NextRequest) {
   if (pathname.startsWith("/header-only")) {
     const response = NextResponse.next();
     response.headers.delete("X-Frame-Options");
+    const extraAncestors = (process.env.ALLOWED_FRAME_ANCESTORS || "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .join(" ");
+    const devAncestors =
+      process.env.NODE_ENV !== "production"
+        ? " http://localhost:* http://127.0.0.1:*"
+        : "";
     response.headers.set(
       "Content-Security-Policy",
-      "frame-ancestors 'self' chrome-extension://* https://* http://localhost:* http://127.0.0.1:*"
+      `frame-ancestors 'self' https://nobstacle.com https://www.nobstacle.com chrome-extension://*${extraAncestors ? " " + extraAncestors : ""}${devAncestors}`
     );
     // Restrict credentialed CORS to Nobstacle domains and Chrome extension origins only (no arbitrary origin reflection)
     const origin = req.headers.get("origin");

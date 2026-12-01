@@ -233,11 +233,41 @@ export const EMOJI_KEYWORD_MAP: Record<string, string[]> = {
     car: ["🚗", "🚕"],
 };
 
+const WHATSAPP_CHAT_BG_URL =
+    (process.env.NEXT_PUBLIC_WHATSAPP_CHAT_BG_URL || "/whatsapp-chat-bg.jpg").trim();
+
+const detectMediaKindFromUrl = (url?: string | null): "image" | "video" | "audio" | "document" => {
+    if (!url) return "document";
+    try {
+        const cleanPath = new URL(url, "http://localhost").pathname.toLowerCase();
+        if (/\.(jpe?g|png|gif|webp|bmp|svg)$/.test(cleanPath)) return "image";
+        if (/\.(mp4|webm|mov|m4v|3gp)$/.test(cleanPath)) return "video";
+        if (/\.(mp3|wav|ogg|m4a|aac|opus)$/.test(cleanPath)) return "audio";
+    } catch {
+        const lower = url.toLowerCase();
+        if (/\.(jpe?g|png|gif|webp)(\?|$)/.test(lower)) return "image";
+        if (/\.(mp4|webm|mov)(\?|$)/.test(lower)) return "video";
+        if (/\.(mp3|wav|ogg|m4a)(\?|$)/.test(lower)) return "audio";
+    }
+    return "document";
+};
+
+const getAttachmentDisplayLabel = (content?: string | null, messageType?: string | null): string => {
+    const raw = String(content || "").trim();
+    if (!raw) return "Document";
+    const firstLine = raw.split(/\r?\n/)[0]?.trim() || raw;
+    if (messageType === "template" && firstLine.startsWith("[Template:")) {
+        return firstLine.length > 60 ? `${firstLine.slice(0, 57)}...` : firstLine;
+    }
+    return firstLine.length > 60 ? `${firstLine.slice(0, 57)}...` : firstLine;
+};
+
 interface WhatsappInboxProps {
     token?: string;
     apiUrl?: string;
     currentUserId?: number;
     metaConnected: boolean;
+    loadingConnection?: boolean;
     onNavigateToTemplates?: () => void;
     onUnresolvedCountChange?: (count: number) => void;
 }
@@ -247,6 +277,7 @@ export const WhatsappInbox: React.FC<WhatsappInboxProps> = ({
     apiUrl,
     currentUserId,
     metaConnected,
+    loadingConnection = false,
     onNavigateToTemplates,
     onUnresolvedCountChange,
 }) => {
@@ -1325,6 +1356,24 @@ export const WhatsappInbox: React.FC<WhatsappInboxProps> = ({
         </div>
     );
 
+    // ── Initial Connection Check Loading State ─────────────────────────────
+    if (loadingConnection && !metaConnected) {
+        return (
+            <div className="bg-white rounded-2xl border border-gray-200/80 p-12 text-center shadow-sm">
+                <div className="w-16 h-16 rounded-3xl bg-green-50 text-[#00a884] mx-auto flex items-center justify-center text-3xl mb-4">
+                    <MdWhatsapp />
+                </div>
+                <div className="mb-3">
+                    <Spin size="large" />
+                </div>
+                <h3 className="text-lg font-semibold text-gray-800 mb-1">Connecting to WhatsApp Business...</h3>
+                <p className="text-gray-500 text-sm max-w-md mx-auto m-0">
+                    Checking your active WhatsApp connection and loading your team inbox.
+                </p>
+            </div>
+        );
+    }
+
     // ── Not Connected Warning ───────────────────────────────────────────────
     if (!metaConnected) {
         return (
@@ -1341,11 +1390,11 @@ export const WhatsappInbox: React.FC<WhatsappInboxProps> = ({
     }
 
     return (
-        <div className="bg-[#f0f2f5] rounded-xl border border-gray-200 shadow-sm overflow-hidden flex flex-col md:flex-row h-[calc(100vh-140px)] min-h-[560px] max-h-[880px] w-full font-sans">
+        <div className="bg-[#f0f2f5] rounded-xl border border-gray-200 shadow-sm overflow-hidden flex flex-col md:flex-row h-[calc(100vh-140px)] min-h-[560px] max-h-[880px] w-full max-w-full min-w-0 font-sans">
             {/* ══════════════════════════════════════════════════════════════════
                 LEFT PANEL: WHATSAPP DESKTOP CHAT LIST & OUTLOOK CATEGORIES
             ══════════════════════════════════════════════════════════════════ */}
-            <div className="w-full md:w-[360px] lg:w-[410px] border-r border-[#e9edef] flex flex-col bg-white">
+            <div className="w-full md:w-[340px] lg:w-[390px] md:flex-shrink-0 min-w-0 border-r border-[#e9edef] flex flex-col bg-white overflow-hidden">
                 {/* 1. Header Toolbar (WhatsApp Desktop Style) */}
                 <div className="h-16 px-4 bg-[#f0f2f5] border-b border-[#e9edef] flex items-center justify-between">
                     <div className="flex items-center gap-2.5">
@@ -1747,9 +1796,9 @@ export const WhatsappInbox: React.FC<WhatsappInboxProps> = ({
                 RIGHT PANEL: AUTHENTIC WHATSAPP DESKTOP CHAT STREAM & REPLY
             ══════════════════════════════════════════════════════════════════ */}
             {activeConversation ? (
-                <div className="flex-1 flex flex-col bg-[#efeae2] relative">
+                <div className="flex-1 min-w-0 flex flex-col bg-[#efeae2] relative overflow-hidden">
                     {/* 1. Active Chat Header (WhatsApp Web Style + Organization Buttons) */}
-                    <div className="h-16 px-4 bg-[#f0f2f5] border-b border-[#e9edef] flex items-center justify-between gap-3 z-10">
+                    <div className="min-h-[64px] px-4 py-2 bg-[#f0f2f5] border-b border-[#e9edef] flex items-center justify-between gap-3 z-10 min-w-0">
                         {/* Contact Info */}
                         <div className="flex items-center gap-3 min-w-0">
                             <Avatar
@@ -1882,11 +1931,13 @@ export const WhatsappInbox: React.FC<WhatsappInboxProps> = ({
 
                     {/* 2. Chat Bubble Stream (WhatsApp Desktop Chat Wallpaper & Bubbles) */}
                     <div
-                        className="flex-1 p-5 overflow-y-auto space-y-3"
+                        className="flex-1 min-w-0 p-5 overflow-y-auto overflow-x-hidden space-y-3"
                         style={{
-                            backgroundImage: `radial-gradient(#d1d7db 1px, transparent 1px), radial-gradient(#d1d7db 1px, #efeae2 1px)`,
-                            backgroundSize: `40px 40px`,
-                            backgroundPosition: `0 0, 20px 20px`,
+                            backgroundColor: "#efeae2",
+                            backgroundImage: `linear-gradient(rgba(239, 234, 226, 0.25), rgba(239, 234, 226, 0.25)), url('${WHATSAPP_CHAT_BG_URL}'), radial-gradient(#d1d7db 1px, transparent 1px), radial-gradient(#d1d7db 1px, #efeae2 1px)`,
+                            backgroundSize: `cover, cover, 40px 40px, 40px 40px`,
+                            backgroundPosition: `center, center, 0 0, 20px 20px`,
+                            backgroundRepeat: `no-repeat, no-repeat, repeat, repeat`,
                         }}
                     >
                         {/* Centered Date Separator Pill */}
@@ -1911,10 +1962,14 @@ export const WhatsappInbox: React.FC<WhatsappInboxProps> = ({
                         ) : (
                             messages.map((m) => {
                                 const isOutbound = m.direction === "outbound";
+                                const effectiveMediaType =
+                                    m.messageType === "image" || m.messageType === "video" || m.messageType === "audio"
+                                        ? m.messageType
+                                        : detectMediaKindFromUrl(m.mediaUrl);
                                 return (
                                     <div
                                         key={m.id}
-                                        className={`flex flex-col ${isOutbound ? "items-end" : "items-start"}`}
+                                        className={`flex flex-col w-full min-w-0 ${isOutbound ? "items-end" : "items-start"}`}
                                     >
                                         <div
                                             style={{
@@ -1922,37 +1977,37 @@ export const WhatsappInbox: React.FC<WhatsappInboxProps> = ({
                                                 borderRadius: isOutbound ? "12px 12px 2px 12px" : "12px 12px 12px 2px",
                                                 boxShadow: "0 1px 0.5px rgba(11,20,26,0.13)",
                                             }}
-                                            className="max-w-[75%] px-3.5 py-2 text-sm relative"
+                                            className="max-w-[75%] min-w-0 overflow-hidden px-3.5 py-2 text-sm relative"
                                         >
                                             {/* Media Attachment Rendering */}
                                             {m.mediaUrl && (
-                                                <div className="mb-1.5 rounded-lg overflow-hidden">
-                                                    {m.messageType === "image" ? (
+                                                <div className="mb-1.5 rounded-lg overflow-hidden max-w-full min-w-0">
+                                                    {effectiveMediaType === "image" ? (
                                                         <Image
                                                             src={m.mediaUrl}
                                                             alt="WhatsApp Attachment"
-                                                            className="max-h-64 object-cover rounded-lg"
+                                                            className="max-h-64 max-w-full object-cover rounded-lg"
                                                             fallback="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='100' height='100' fill='%23cccccc'><rect width='100' height='100'/></svg>"
                                                         />
-                                                    ) : m.messageType === "video" ? (
+                                                    ) : effectiveMediaType === "video" ? (
                                                         <video
                                                             src={m.mediaUrl}
                                                             controls
-                                                            className="max-h-64 rounded-lg w-full bg-black"
+                                                            className="max-h-64 max-w-full rounded-lg w-full bg-black"
                                                         />
-                                                    ) : m.messageType === "audio" ? (
-                                                        <audio src={m.mediaUrl} controls className="w-full my-1" />
+                                                    ) : effectiveMediaType === "audio" ? (
+                                                        <audio src={m.mediaUrl} controls className="w-full max-w-full my-1" />
                                                     ) : (
                                                         <a
                                                             href={m.mediaUrl}
                                                             target="_blank"
                                                             rel="noopener noreferrer"
-                                                            className="flex items-center gap-2.5 p-2.5 bg-black/5 hover:bg-black/10 rounded-lg text-[#111b21] transition-colors no-underline"
+                                                            className="flex items-center gap-2.5 p-2.5 bg-black/5 hover:bg-black/10 rounded-lg text-[#111b21] transition-colors no-underline max-w-full min-w-0 overflow-hidden"
                                                         >
                                                             <FaFileDownload className="text-xl text-[#00a884] flex-shrink-0" />
-                                                            <div className="min-w-0 flex-1">
+                                                            <div className="min-w-0 flex-1 overflow-hidden">
                                                                 <div className="text-xs font-semibold truncate text-[#111b21]">
-                                                                    {m.content || "Document"}
+                                                                    {getAttachmentDisplayLabel(m.content, m.messageType)}
                                                                 </div>
                                                                 <div className="text-[10px] text-[#667781] uppercase font-mono">
                                                                     Click to view / download
@@ -1965,7 +2020,7 @@ export const WhatsappInbox: React.FC<WhatsappInboxProps> = ({
 
                                             {/* Text Content (if not redundant attachment placeholder) */}
                                             {m.content && (!m.mediaUrl || (m.content !== m.mediaUrl && !m.content.startsWith("Attachment ("))) && (
-                                                <p className="m-0 whitespace-pre-wrap leading-relaxed text-[#111b21]">
+                                                <p className="m-0 whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-relaxed text-[#111b21]">
                                                     {m.content}
                                                 </p>
                                             )}

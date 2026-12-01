@@ -18,10 +18,26 @@ export default function HeaderOnlyPage() {
     setIsInIframe(window.self !== window.top);
   }, []);
 
+  // Track verified parent origin so we never leak session info to wildcard '*'
+  const verifiedParentOriginRef = useRef<string | null>(null);
+
+  const isTrustedParentOrigin = (origin: string): boolean => {
+    if (!origin) return false;
+    if (origin === window.location.origin) return true;
+    if (origin === 'https://nobstacle.com' || origin === 'https://www.nobstacle.com') return true;
+    if (origin.startsWith('chrome-extension://')) return true;
+    if (
+      process.env.NODE_ENV !== 'production' &&
+      (origin.startsWith('http://localhost:') || origin.startsWith('http://127.0.0.1:'))
+    ) {
+      return true;
+    }
+    return false;
+  };
+
   // Function to check session
   const checkSession = async () => {
     try {
-      console.log('[HeaderOnly] Checking session...');
       const response = await fetch('/api/auth/session', {
         credentials: 'include',
         cache: 'no-store',
@@ -35,7 +51,6 @@ export default function HeaderOnlyPage() {
         const sessionData = await response.json();
 
         if (sessionData?.user) {
-          console.log('[HeaderOnly] ✓ User loaded:', sessionData.user.email);
           setUser(sessionData.user);
           setLoading(false);
 
@@ -44,19 +59,32 @@ export default function HeaderOnlyPage() {
             authTimeoutRef.current = null;
           }
 
-          window.parent.postMessage({
-            type: 'AUTH_STATUS_UPDATE',
-            isAuthenticated: true,
-            user: sessionData.user
-          }, '*');
+          // NEVER transmit backendTokens (at/rtc) via postMessage; send minimal UI profile only
+          const safeUserProfile = {
+            id: sessionData.user.id,
+            email: sessionData.user.email,
+            firstName: sessionData.user.firstName,
+            lastName: sessionData.user.lastName,
+            companyId: sessionData.user.companyId,
+            Roles: sessionData.user.Roles,
+          };
+          const targetOrigin = verifiedParentOriginRef.current;
+          if (targetOrigin && isTrustedParentOrigin(targetOrigin)) {
+            window.parent.postMessage(
+              {
+                type: 'AUTH_STATUS_UPDATE',
+                isAuthenticated: true,
+                user: safeUserProfile,
+              },
+              targetOrigin,
+            );
+          }
 
           return true;
         } else {
-          console.log('[HeaderOnly] No active session');
           setLoading(false);
         }
       } else {
-        console.log('[HeaderOnly] Session check failed:', response.status);
         setLoading(false);
       }
     } catch (err) {
@@ -76,7 +104,12 @@ export default function HeaderOnlyPage() {
     let authReceived = false;
 
     const handler = async (event: MessageEvent) => {
+      if (event.origin && isTrustedParentOrigin(event.origin)) {
+        verifiedParentOriginRef.current = event.origin;
+      }
+
       if (event.data?.type === 'EXTENSION_AUTH') {
+        if (!isTrustedParentOrigin(event.origin)) return;
         if (authReceived) return; // Prevent duplicate processing
         authReceived = true;
 
@@ -85,8 +118,6 @@ export default function HeaderOnlyPage() {
           authTimeoutRef.current = null;
         }
 
-        console.log('[HeaderOnly] 🔑 Extension auth received');
-
         // Wait a bit for cookies to be fully available
         await new Promise(resolve => setTimeout(resolve, 800));
 
@@ -94,15 +125,13 @@ export default function HeaderOnlyPage() {
         const success = await checkSession();
 
         if (!success) {
-          // Retry once after another delay
-          console.log('[HeaderOnly] 🔄 Retrying session check...');
           await new Promise(resolve => setTimeout(resolve, 1200));
           await checkSession();
         }
       }
 
       if (event.data?.type === 'REFRESH_AUTH') {
-        console.log('[HeaderOnly] 🔄 Auth refresh requested');
+        if (!isTrustedParentOrigin(event.origin)) return;
         await new Promise(resolve => setTimeout(resolve, 500));
         await checkSession();
       }
@@ -110,10 +139,14 @@ export default function HeaderOnlyPage() {
 
     window.addEventListener('message', handler);
 
-    // Request auth from extension
+    // Request auth from parent using non-sensitive ping (never sends user/token data)
     const requestAuth = () => {
-      console.log('[HeaderOnly] 📨 Requesting auth from extension...');
-      window.parent.postMessage({ type: 'REQUEST_AUTH' }, '*');
+      const target = verifiedParentOriginRef.current || window.location.origin;
+      try {
+        window.parent.postMessage({ type: 'REQUEST_AUTH' }, target);
+      } catch {
+        // Ignore cross-origin mismatch until extension responds
+      }
     };
 
     // Request auth once on mount

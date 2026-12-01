@@ -178,6 +178,16 @@ export const ChatBot: React.FC<ChatBotProps> = ({ cb, checkTooltip = true, isMob
     if (!isInIframe) return;
 
     const handler = (event: MessageEvent) => {
+      const origin = event.origin || '';
+      const isAllowed =
+        origin === window.location.origin ||
+        origin === 'https://nobstacle.com' ||
+        origin === 'https://www.nobstacle.com' ||
+        origin.startsWith('chrome-extension://') ||
+        (process.env.NODE_ENV !== 'production' &&
+          (origin.startsWith('http://localhost:') || origin.startsWith('http://127.0.0.1:')));
+      if (!isAllowed || !event.data || typeof event.data !== 'object') return;
+
       if (event.data.type === 'CHAT_TOGGLE_RECORDING') {
         toggleRecording();
       }

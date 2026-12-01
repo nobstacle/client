@@ -12,6 +12,14 @@ import { MicIcon } from "./icons/MicIcon";
 import { Spinner } from "./Spinner";
 import { message as antMessage } from "antd";
 import { translatedAudioPlayer } from "../utils/audioPlayer";
+import {
+  acquireMicrophoneStream,
+  getSharedAnalyserAudioContext,
+  isEmbeddedWebView,
+  isIOSOrIPadOS,
+  releaseMicrophoneStream,
+  suspendSharedAnalyserAudioContext,
+} from "../utils/microphoneManager";
 
 type LiveTranslationRecorderProps = {
   mode?: "client" | "header";
@@ -24,6 +32,7 @@ type LiveTranslationRecorderProps = {
 const SPEECH_RMS_THRESHOLD = 0.022; // RMS amplitude threshold for active voice
 const SPEECH_MIN_ACTIVE_MS = 200; // Minimum voiced duration to count as real speech
 const SILENCE_TIMEOUT_MS = 5000; // Auto-stop recording if user stops speaking for 5s (or stays silent for 5s)
+const EMBEDDED_MAX_RECORDING_MS = 15000; // Safety auto-stop cap in embedded WebViews (e.g. Neorcha)
 
 const LiveTranslationRecorder: React.FC<LiveTranslationRecorderProps> = ({
   mode = "header",
@@ -39,11 +48,11 @@ const LiveTranslationRecorder: React.FC<LiveTranslationRecorderProps> = ({
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const mimeTypeRef = useRef<string>("");
-  const audioContextRef = useRef<AudioContext | null>(null);
   const mediaSourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
   const animationFrameRef = useRef<number | null>(null);
   const fallbackMaxTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const stopFallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // VAD & Silence tracking refs
   const recordingStartTimeRef = useRef<number>(0);
@@ -77,24 +86,40 @@ const LiveTranslationRecorder: React.FC<LiveTranslationRecorderProps> = ({
   }, []);
 
   function getSupportedMimeTypes() {
-    const possibleTypes = [
-      "audio/webm;codecs=opus",
-      "audio/ogg;codecs=opus",
-      "audio/webm",
-      "audio/ogg",
-      "audio/mp4",
-      "audio/wav",
-      "audio/mp3",
-      "",
-    ];
+    // On iOS/iPadOS Safari & WKWebView, prefer audio/mp4 (native MediaRecorder format)
+    const possibleTypes = isIOSOrIPadOS()
+      ? [
+          "audio/mp4",
+          "audio/webm;codecs=opus",
+          "audio/webm",
+          "audio/ogg;codecs=opus",
+          "audio/wav",
+          "",
+        ]
+      : [
+          "audio/webm;codecs=opus",
+          "audio/ogg;codecs=opus",
+          "audio/webm",
+          "audio/ogg",
+          "audio/mp4",
+          "audio/wav",
+          "audio/mp3",
+          "",
+        ];
 
     return possibleTypes.filter((type) => {
       if (type === "") return true;
-      return MediaRecorder.isTypeSupported(type);
+      try {
+        return typeof MediaRecorder.isTypeSupported === "function"
+          ? MediaRecorder.isTypeSupported(type)
+          : false;
+      } catch {
+        return false;
+      }
     });
   }
 
-  const cleanupStream = () => {
+  const cleanupMonitoring = useCallback(() => {
     if (fallbackMaxTimerRef.current) {
       clearTimeout(fallbackMaxTimerRef.current);
       fallbackMaxTimerRef.current = null;
@@ -119,24 +144,24 @@ const LiveTranslationRecorder: React.FC<LiveTranslationRecorderProps> = ({
       analyserRef.current = null;
     }
 
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((track) => {
-        try {
-          track.stop();
-        } catch {}
-      });
-      streamRef.current = null;
-    }
-
-    if (audioContextRef.current && audioContextRef.current.state !== "closed") {
-      try {
-        audioContextRef.current.close().catch(() => {});
-      } catch {}
-      audioContextRef.current = null;
-    }
-
+    suspendSharedAnalyserAudioContext();
     setAudioLevel(0);
-  };
+  }, []);
+
+  const releaseActiveStream = useCallback((hardStop = false) => {
+    if (stopFallbackTimerRef.current) {
+      clearTimeout(stopFallbackTimerRef.current);
+      stopFallbackTimerRef.current = null;
+    }
+
+    if (streamRef.current) {
+      const activeStream = streamRef.current;
+      streamRef.current = null;
+      releaseMicrophoneStream(activeStream, { hardStop });
+    }
+
+    translatedAudioPlayer.setMicCapturing(false);
+  }, []);
 
   const getActiveLangCode = useCallback((): string => {
     const store = useMessageStore.getState();
@@ -220,7 +245,8 @@ const LiveTranslationRecorder: React.FC<LiveTranslationRecorderProps> = ({
 
   const stopRecording = useCallback(
     (commitAudio = true, reason: string = "user_stopped") => {
-      if (!recordingRef.current && !mediaRecorderRef.current) return;
+      const hasActiveRecorder = Boolean(mediaRecorderRef.current);
+      if (!recordingRef.current && !hasActiveRecorder && !streamRef.current) return;
 
       recordingRef.current = false;
       setRecording(false);
@@ -232,37 +258,55 @@ const LiveTranslationRecorder: React.FC<LiveTranslationRecorderProps> = ({
         antMessage.info("No speech detected (5s silence)", 2);
       }
 
+      // Stop timers and WebAudio monitoring first, WITHOUT stopping MediaStream tracks
+      // synchronously before MediaRecorder.onstop fires (stopping tracks before onstop
+      // can crash WebKit/WKWebView while finalizing the audio container).
+      cleanupMonitoring();
+
       const recorder = mediaRecorderRef.current;
-      if (recorder) {
+      mediaRecorderRef.current = null;
+
+      if (recorder && recorder.state !== "inactive") {
+        // Safety fallback in case a WebView never fires onstop
+        stopFallbackTimerRef.current = setTimeout(() => {
+          releaseActiveStream(reason === "mic_error" || isEmbeddedWebView());
+        }, 1500);
+
         try {
-          if (recorder.state === "recording") {
-            recorder.stop();
-          }
+          recorder.stop();
         } catch (e) {
           console.warn("[LiveTranslationMic] Error stopping recorder:", e);
+          releaseActiveStream(reason === "mic_error" || isEmbeddedWebView());
         }
-        mediaRecorderRef.current = null;
+      } else {
+        releaseActiveStream(reason === "mic_error" || isEmbeddedWebView());
       }
-
-      cleanupStream();
     },
-    [],
+    [cleanupMonitoring, releaseActiveStream],
   );
 
   const monitorAudioAndVad = (stream: MediaStream) => {
+    // In embedded WebViews (e.g., Neorcha on iPadOS WKWebView), simultaneously attaching
+    // the live microphone MediaStream to both MediaRecorder and WebAudio createMediaStreamSource
+    // can crash the WebView's media/WebContent process and kill the session.
+    // Use safe click-to-talk with a max duration cap instead.
+    if (isEmbeddedWebView()) {
+      hasSpeechRef.current = true;
+      fallbackMaxTimerRef.current = setTimeout(() => {
+        if (recordingRef.current) stopRecording(true, "max_duration");
+      }, EMBEDDED_MAX_RECORDING_MS);
+      return;
+    }
+
     try {
-      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-      if (!AudioCtx) {
-        // Fallback for restricted embedded WebViews (e.g., Neorcha): still allow manual stop + 30s safety cap
+      const audioContext = getSharedAnalyserAudioContext();
+      if (!audioContext) {
         hasSpeechRef.current = true;
         fallbackMaxTimerRef.current = setTimeout(() => {
           if (recordingRef.current) stopRecording(true, "max_duration");
         }, 30000);
         return;
       }
-
-      const audioContext = new AudioCtx();
-      audioContextRef.current = audioContext;
 
       const analyser = audioContext.createAnalyser();
       analyser.fftSize = 1024;
@@ -273,7 +317,8 @@ const LiveTranslationRecorder: React.FC<LiveTranslationRecorderProps> = ({
       mediaSourceRef.current = source;
       source.connect(analyser);
 
-      const timeData = new Float32Array(analyser.fftSize);
+      // Use getByteTimeDomainData (universally supported across all Safari/WebKit versions)
+      const byteData = new Uint8Array(analyser.fftSize);
       lastFrameTimeRef.current = performance.now();
 
       const updateLoop = () => {
@@ -292,13 +337,13 @@ const LiveTranslationRecorder: React.FC<LiveTranslationRecorderProps> = ({
           return;
         }
 
-        analyserRef.current.getFloatTimeDomainData(timeData);
+        analyserRef.current.getByteTimeDomainData(byteData);
         let sumSquares = 0;
-        for (let i = 0; i < timeData.length; i++) {
-          const sample = timeData[i];
+        for (let i = 0; i < byteData.length; i++) {
+          const sample = (byteData[i] - 128) / 128;
           sumSquares += sample * sample;
         }
-        const rms = Math.sqrt(sumSquares / timeData.length);
+        const rms = Math.sqrt(sumSquares / byteData.length);
         const normalizedLevel = Math.min(100, Math.round((rms / 0.18) * 100));
         setAudioLevel(normalizedLevel);
 
@@ -339,6 +384,18 @@ const LiveTranslationRecorder: React.FC<LiveTranslationRecorderProps> = ({
       updateLoop();
     } catch (error) {
       console.warn("[LiveTranslationMic] Audio monitoring failed:", error);
+      hasSpeechRef.current = true;
+      fallbackMaxTimerRef.current = setTimeout(() => {
+        if (recordingRef.current) stopRecording(true, "max_duration");
+      }, EMBEDDED_MAX_RECORDING_MS);
+    }
+  };
+
+  const createSafeMediaRecorder = (stream: MediaStream, chosenMime: string): MediaRecorder => {
+    try {
+      return new MediaRecorder(stream, chosenMime ? { mimeType: chosenMime } : undefined);
+    } catch {
+      return new MediaRecorder(stream);
     }
   };
 
@@ -353,47 +410,28 @@ const LiveTranslationRecorder: React.FC<LiveTranslationRecorderProps> = ({
 
       if (recordingRef.current) return;
 
-      // Pause any currently playing TTS before requesting the microphone so embedded WebViews
-      // (such as Neorcha at the reception desk) never hit a concurrent playback/capture audio session conflict.
-      try {
-        if (translatedAudioPlayer.getIsPlaying()) {
-          translatedAudioPlayer.stopAll();
-        }
-      } catch {}
+      // Stop any active TTS and suspend playback AudioContext BEFORE requesting the mic
+      // so embedded WebViews (like Neorcha) never experience a playback/capture AVAudioSession conflict.
+      translatedAudioPlayer.prepareForMicCapture();
 
-      // Use WebView-safe constraints (matching Blue mic) with a plain `{ audio: true }` fallback
-      // to avoid OverconstrainedError or WebView renderer crashes in embedded apps like Neorcha.
-      let stream: MediaStream;
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          audio: {
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true,
-          },
-        });
-      } catch (constraintErr: any) {
-        if (
-          constraintErr?.name === "NotAllowedError" ||
-          constraintErr?.name === "PermissionDeniedError"
-        ) {
-          throw constraintErr;
-        }
-        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      }
+      const embedded = isEmbeddedWebView();
+      let stream = await acquireMicrophoneStream();
 
-      streamRef.current = stream;
       const supportedMimeTypes = getSupportedMimeTypes();
       const chosenMime = supportedMimeTypes[0] || "";
       mimeTypeRef.current = chosenMime;
 
-      const chunks: Blob[] = [];
       let recorder: MediaRecorder;
       try {
-        recorder = new MediaRecorder(stream, chosenMime ? { mimeType: chosenMime } : undefined);
+        recorder = createSafeMediaRecorder(stream, chosenMime);
       } catch {
-        recorder = new MediaRecorder(stream);
+        // Cached stream may have become stale on iOS; re-acquire a fresh stream once
+        stream = await acquireMicrophoneStream({ forceFresh: true });
+        recorder = createSafeMediaRecorder(stream, chosenMime);
       }
+
+      streamRef.current = stream;
+      const chunks: Blob[] = [];
 
       recorder.ondataavailable = (event) => {
         if (event.data && event.data.size > 0) {
@@ -405,11 +443,16 @@ const LiveTranslationRecorder: React.FC<LiveTranslationRecorderProps> = ({
         const actualMimeType = recorder.mimeType || chosenMime || "audio/webm";
         const audioBlob = new Blob(chunks, { type: actualMimeType });
 
-        // Unlock audio playback AFTER mic capture finishes so subsequent TTS replies play reliably
-        // without conflicting with active microphone capture in embedded WebViews.
-        try {
-          translatedAudioPlayer.unlockAudio();
-        } catch {}
+        // Release/mute stream ONLY after MediaRecorder has finalized its output buffer
+        releaseActiveStream(embedded);
+
+        // Unlock audio playback on standard browsers after capture finishes;
+        // in embedded WebViews, avoid immediate silent playback bounce so AVAudioSession stays stable.
+        if (!embedded) {
+          try {
+            translatedAudioPlayer.unlockAudio();
+          } catch {}
+        }
 
         if (
           shouldSendAudioRef.current &&
@@ -422,6 +465,7 @@ const LiveTranslationRecorder: React.FC<LiveTranslationRecorderProps> = ({
 
       recorder.onerror = (event: any) => {
         console.error("[LiveTranslationMic] MediaRecorder error:", event?.error);
+        stopRecording(false, "mic_error");
       };
 
       const now = performance.now();
@@ -433,9 +477,11 @@ const LiveTranslationRecorder: React.FC<LiveTranslationRecorderProps> = ({
 
       recordingRef.current = true;
       setRecording(true);
-
-      recorder.start(200);
       mediaRecorderRef.current = recorder;
+
+      // Start without a short timeslice: avoids WebKit/WKWebView MP4 muxer instability
+      // and produces a single clean audio container when recorder.stop() is called.
+      recorder.start();
 
       monitorAudioAndVad(stream);
     } catch (error: any) {
@@ -443,15 +489,15 @@ const LiveTranslationRecorder: React.FC<LiveTranslationRecorderProps> = ({
       stopRecording(false, "mic_error");
 
       if (
-        error.name === "NotAllowedError" ||
-        error.name === "PermissionDeniedError"
+        error?.name === "NotAllowedError" ||
+        error?.name === "PermissionDeniedError"
       ) {
         antMessage.error(
           "Microphone permission denied. Please allow access in your browser settings.",
         );
       } else if (
-        error.name === "NotFoundError" ||
-        error.name === "DevicesNotFoundError"
+        error?.name === "NotFoundError" ||
+        error?.name === "DevicesNotFoundError"
       ) {
         antMessage.error("No microphone found. Please connect one.");
       } else {
@@ -483,6 +529,7 @@ const LiveTranslationRecorder: React.FC<LiveTranslationRecorderProps> = ({
 
   return (
     <button
+      data-mic-button="true"
       className={`border-1 relative flex min-h-[44px] min-w-[44px] flex-col items-center justify-center rounded-md border-black px-3 py-2 text-center text-white transition-all ${
         isDisabled ? "cursor-not-allowed opacity-50" : "cursor-pointer"
       }`}
