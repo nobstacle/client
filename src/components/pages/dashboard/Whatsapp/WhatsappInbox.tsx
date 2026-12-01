@@ -50,6 +50,7 @@ import { FaAt, FaFileDownload } from "react-icons/fa";
 import { BsCheck2, BsCheck2All } from "react-icons/bs";
 import dayjs from "dayjs";
 import relativeTime from "dayjs/plugin/relativeTime";
+import whatsappChatBg from "../../../../../public/whatsapp-chat-bg.jpg";
 
 dayjs.extend(relativeTime);
 
@@ -234,7 +235,7 @@ export const EMOJI_KEYWORD_MAP: Record<string, string[]> = {
 };
 
 const WHATSAPP_CHAT_BG_URL =
-    (process.env.NEXT_PUBLIC_WHATSAPP_CHAT_BG_URL || "/whatsapp-chat-bg.jpg").trim();
+    (process.env.NEXT_PUBLIC_WHATSAPP_CHAT_BG_URL || whatsappChatBg.src || "/whatsapp-chat-bg.jpg").trim();
 
 const detectMediaKindFromUrl = (url?: string | null): "image" | "video" | "audio" | "document" => {
     if (!url) return "document";

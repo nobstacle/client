@@ -52,7 +52,7 @@ import useTemplateStore from '../../lib/zustand/store/templateStore';
 import useCompanyStore from '../../lib/zustand/store/companyStore';
 import { useShallow } from "zustand/react/shallow";
 
-import { usePathname, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { useSocketContext } from "../../context/SocketContextProvider";
 import { ChatType } from "@/constant/types";
 import {
@@ -187,7 +187,6 @@ const ClientHeader = ({ user }: ClientHeaderProps) => {
     const { emitSendMessage, emitClearMessage, emitLeaveChat } = useSocketContext();
     const speechToTextMutation = useUploadControllerUploadSpeechToTextFile();
     const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL;
-    const pathname = usePathname();
     const { data } = useSession();
     const authToken = user?.user?.backendTokens?.at ?? data?.user?.backendTokens?.at ?? null;
     const {
@@ -2568,78 +2567,16 @@ const ClientHeader = ({ user }: ClientHeaderProps) => {
         }
     }
 
-    const isWhatsappLightHeader = !isInIframe && Boolean(pathname?.startsWith('/dashboard/whatsapp'));
-
     return (
         <>
             <style jsx global>{`
     html, body {
-        background: ${isWhatsappLightHeader ? '#ffffff' : '#3b5998'} !important;
+        background: #3b5998 !important;
     }
 
     html.client-fullscreen,
     body.client-fullscreen {
         background: #000 !important;
-    }
-
-    ${isWhatsappLightHeader ? `#parent { background-color: #ffffff !important; }` : ''}
-
-    .wa-light-header nav .text-white,
-    .wa-light-header nav [class*="text-white/"] {
-        color: #111b21 !important;
-    }
-    .wa-light-header nav [class*="bg-white/10"],
-    .wa-light-header nav [class*="bg-white/15"],
-    .wa-light-header nav [class*="bg-white/20"] {
-        background-color: #f0f2f5 !important;
-    }
-    .wa-light-header nav [class*="hover:bg-white/"]:hover {
-        background-color: #e9edef !important;
-    }
-    .wa-light-header nav [class*="border-white/20"] {
-        border-color: #d1d7db !important;
-    }
-    .wa-light-header nav [class*="border-white/60"] {
-        border-color: #8696a0 !important;
-    }
-    .wa-light-header nav button.bg-white {
-        background-color: #d9fdd3 !important;
-        color: #008069 !important;
-    }
-    .wa-light-header nav button.bg-white [class*="border-white"] {
-        border-color: #00a884 !important;
-    }
-    .wa-light-header nav button.bg-white [class*="bg-[#3b5998]"] {
-        background-color: #00a884 !important;
-    }
-    .wa-light-header nav .customHeaderButton,
-    .wa-light-header nav .customHeaderButtonMobile {
-        background-color: transparent !important;
-        color: #54656f !important;
-        box-shadow: none !important;
-    }
-    .wa-light-header nav .customHeaderButton:hover,
-    .wa-light-header nav .customHeaderButtonMobile:hover {
-        background-color: #f0f2f5 !important;
-        color: #111b21 !important;
-    }
-    .wa-light-header nav .customHeaderButton svg,
-    .wa-light-header nav .customHeaderButtonMobile svg,
-    .wa-light-header nav svg[color="white"],
-    .wa-light-header nav svg[fill="white"] {
-        color: #54656f !important;
-        fill: currentColor !important;
-    }
-    .wa-light-header nav input[type="search"] {
-        color: #111b21 !important;
-    }
-    .wa-light-header nav input::placeholder {
-        color: #667781 !important;
-    }
-    .wa-light-header nav .ant-badge-count,
-    .wa-light-header nav .bg-red-500,
-    .wa-light-header nav [class*="bg-[#f5222d]"] {
-        color: #ffffff !important;
     }
 
     @keyframes slideDown {
@@ -2672,20 +2609,16 @@ const ClientHeader = ({ user }: ClientHeaderProps) => {
         }
     }
 `}</style>
-            <div
-                className={isWhatsappLightHeader ? 'wa-light-header' : undefined}
-                style={{
-                    width: '100%',
-                    position: 'relative',
-                    zIndex: 20,
-                    flex: '0 0 auto',
-                    backgroundColor: isWhatsappLightHeader ? '#ffffff' : '#3b5998',
-                    borderBottom: isWhatsappLightHeader ? '1px solid #e9edef' : 'none',
-                }}
-            >
+            <div style={{
+                width: '100%',
+                position: 'relative',
+                zIndex: 20,
+                flex: '0 0 auto',
+                backgroundColor: '#3b5998',
+            }}>
                 {/* Mobile Header */}
-                <div className="block lg:hidden" style={{ backgroundColor: isWhatsappLightHeader ? '#ffffff' : '#3b5998' }}>
-                    <nav className="h-14 w-full border-b border-transparent px-4" style={{ backgroundColor: isWhatsappLightHeader ? '#ffffff' : '#3b5998', boxShadow: 'none', minHeight: '3.5rem' }}>
+                <div className="block lg:hidden" style={{ backgroundColor: '#3b5998' }}>
+                    <nav className="h-14 w-full border-b border-transparent px-4" style={{ backgroundColor: '#3b5998', boxShadow: 'none', minHeight: '3.5rem' }}>
                         <div className="flex h-full w-full items-center justify-between">
                             <Button
                                 type="text"
@@ -2718,9 +2651,7 @@ const ClientHeader = ({ user }: ClientHeaderProps) => {
                                         onClick={() => setDropdownMenuOpen(!dropdownMenuOpen)}
                                         className="border-none shadow-none hover:bg-white/20 transition-colors duration-200 rounded-lg p-3"
                                         style={{
-                                            background: dropdownMenuOpen
-                                                ? (isWhatsappLightHeader ? '#f0f2f5' : 'rgba(255, 255, 255, 0.15)')
-                                                : 'transparent',
+                                            background: dropdownMenuOpen ? 'rgba(255, 255, 255, 0.15)' : 'transparent',
                                             border: 'none'
                                         }}
                                     />
@@ -3326,7 +3257,7 @@ const ClientHeader = ({ user }: ClientHeaderProps) => {
                 <nav
                     className={`w-full hidden lg:block ${isCompactDesktop ? 'px-2 py-1.5' : 'px-6'}`}
                     style={{
-                        backgroundColor: isWhatsappLightHeader ? '#ffffff' : '#3b5998',
+                        backgroundColor: '#3b5998',
                         height: isCompactDesktop ? 'auto' : (isInIframe ? '3.5rem' : '4.09rem'),
                         minHeight: '3.5rem',
                         position: 'relative',
@@ -3463,15 +3394,15 @@ const ClientHeader = ({ user }: ClientHeaderProps) => {
                                             style={{
                                                 width: isInIframe ? 'clamp(130px, 11vw, 180px)' : isCompactDesktop ? 'clamp(110px, 8vw, 145px)' : '190px',
                                                 maxWidth: '100%',
-                                                color: isWhatsappLightHeader ? '#111b21' : 'white',
+                                                color: 'white',
                                                 backgroundColor: 'transparent',
                                                 border: 'none',
                                                 outline: 'none',
                                                 fontSize: isCompactDesktop ? '12px' : '14px',
                                                 padding: isCompactDesktop ? '2px 14px 2px 0' : '4px 20px 4px 0',
-                                                caretColor: isWhatsappLightHeader ? '#111b21' : 'white',
+                                                caretColor: 'white',
                                             }}
-                                            className={isWhatsappLightHeader ? "placeholder-[#667781]" : "placeholder-white/60"}
+                                            className="placeholder-white/60"
                                         />
                                         {searchValue && (
                                             <CloseOutlined
@@ -3482,7 +3413,7 @@ const ClientHeader = ({ user }: ClientHeaderProps) => {
                                                 style={{
                                                     position: 'absolute',
                                                     right: 0,
-                                                    color: isWhatsappLightHeader ? '#667781' : 'rgba(255, 255, 255, 0.6)',
+                                                    color: 'rgba(255, 255, 255, 0.6)',
                                                     cursor: 'pointer',
                                                     fontSize: '12px',
                                                     padding: '4px'
@@ -3574,14 +3505,12 @@ const ClientHeader = ({ user }: ClientHeaderProps) => {
                                             justifyContent: 'center',
                                             borderRadius: '8px',
                                             transition: 'all 0.2s ease',
-                                            backgroundColor: isHamburgerMenuOpen
-                                                ? (isWhatsappLightHeader ? '#e9edef' : 'rgba(255, 255, 255, 0.15)')
-                                                : 'transparent',
+                                            backgroundColor: isHamburgerMenuOpen ? 'rgba(255, 255, 255, 0.15)' : 'transparent',
                                             position: 'relative',
                                         }}
                                         onMouseEnter={(e) => {
                                             if (!isHamburgerMenuOpen) {
-                                                e.currentTarget.style.backgroundColor = isWhatsappLightHeader ? '#f0f2f5' : 'rgba(255, 255, 255, 0.1)';
+                                                e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.1)';
                                             }
                                         }}
                                         onMouseLeave={(e) => {
@@ -3592,7 +3521,7 @@ const ClientHeader = ({ user }: ClientHeaderProps) => {
                                     >
                                         <GiHamburgerMenu
                                             style={{
-                                                color: isWhatsappLightHeader ? '#111b21' : 'white',
+                                                color: 'white',
                                                 fontSize: '20px',
                                                 transition: 'transform 0.2s ease',
                                                 transform: isHamburgerMenuOpen ? 'rotate(90deg)' : 'rotate(0deg)'
@@ -3613,7 +3542,7 @@ const ClientHeader = ({ user }: ClientHeaderProps) => {
                                             alignItems: 'center',
                                             justifyContent: 'center',
                                             padding: '0 4px',
-                                            border: isWhatsappLightHeader ? '2px solid #ffffff' : '2px solid #3b5998',
+                                            border: '2px solid #3b5998',
                                             boxShadow: '0 2px 4px rgba(0,0,0,0.2)'
                                         }}>
                                             {currentStation || displayStation || Number(params.get("station") ?? 1)}
