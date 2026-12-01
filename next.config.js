@@ -96,10 +96,6 @@ const nextConfig = {
             value: "strict-origin-when-cross-origin",
           },
           {
-            key: "Permissions-Policy",
-            value: "camera=(self), microphone=(self), geolocation=(self)",
-          },
-          {
             key: "Content-Security-Policy-Report-Only",
             value:
               "default-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://connect.facebook.net https://maps.googleapis.com https://www.googletagmanager.com https://pagead2.googlesyndication.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob: https:; font-src 'self' data: https://fonts.gstatic.com; frame-src 'self' https://form.jotform.com https://*.jotform.com https://www.facebook.com https://web.facebook.com https://*.google.com; connect-src 'self' https: wss:;",
@@ -107,7 +103,21 @@ const nextConfig = {
         ],
       },
       {
-        // Allow microphone/camera on /client when embedded inside Neorcha or other desk wrappers
+        // Restrict Permissions-Policy on standard routes without emitting a conflicting header on /client or /header-only
+        source: "/((?!header-only|client).*)",
+        headers: [
+          {
+            key: "Permissions-Policy",
+            value: "camera=(self), microphone=(self), geolocation=(self)",
+          },
+          {
+            key: "X-Frame-Options",
+            value: "SAMEORIGIN",
+          },
+        ],
+      },
+      {
+        // Allow microphone/camera on /client and /header-only when embedded inside Neorcha or desk wrappers
         source: "/client/:path*",
         headers: [
           {
@@ -126,12 +136,20 @@ const nextConfig = {
         ],
       },
       {
-        // Prevent clickjacking on admin routes while allowing /header-only (Chrome extension) and /client (Neorcha desk embedding)
-        source: "/((?!header-only|client).*)",
+        source: "/header-only/:path*",
         headers: [
           {
-            key: "X-Frame-Options",
-            value: "SAMEORIGIN",
+            key: "Permissions-Policy",
+            value: "camera=*, microphone=*, geolocation=*",
+          },
+        ],
+      },
+      {
+        source: "/header-only",
+        headers: [
+          {
+            key: "Permissions-Policy",
+            value: "camera=*, microphone=*, geolocation=*",
           },
         ],
       },

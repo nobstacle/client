@@ -47,7 +47,7 @@ import {
 } from "@ant-design/icons";
 import { MdWhatsapp } from "react-icons/md";
 import { FaAt, FaFileDownload } from "react-icons/fa";
-import { BsCheck2, BsCheck2All } from "react-icons/bs";
+import { BsCheck2, BsCheck2All, BsReply } from "react-icons/bs";
 import dayjs from "dayjs";
 import relativeTime from "dayjs/plugin/relativeTime";
 import whatsappChatBg from "../../../../../public/whatsapp-chat-bg.jpg";
@@ -114,15 +114,30 @@ export interface InboxUser {
     email: string;
 }
 
+export interface QuotedMessagePreview {
+    id: number | null;
+    direction: "inbound" | "outbound" | null;
+    senderName?: string | null;
+    messageType: string;
+    content: string;
+    mediaUrl?: string | null;
+    externalId?: string | null;
+    createdAt?: string | null;
+}
+
 export interface ConversationMessage {
     id: number;
     conversationId: number;
     direction: "inbound" | "outbound";
     senderUserId?: number | null;
+    senderName?: string | null;
     messageType: string;
     content: string;
     mediaUrl?: string | null;
     externalId?: string | null;
+    replyToMessageId?: number | null;
+    replyToExternalId?: string | null;
+    replyTo?: QuotedMessagePreview | null;
     status: "sent" | "delivered" | "read" | "failed";
     createdAt: string;
 }
@@ -322,10 +337,15 @@ export const WhatsappInbox: React.FC<WhatsappInboxProps> = ({
     const [creatingCategory, setCreatingCategory] = useState(false);
     const [deletingCategoryId, setDeletingCategoryId] = useState<number | null>(null);
 
-    // Reply bar media attachment & emoji picker
+    // Reply bar media attachment, quote-reply, & emoji picker
+    const [replyingToMessage, setReplyingToMessage] = useState<ConversationMessage | null>(null);
+    const [highlightedMessageId, setHighlightedMessageId] = useState<number | null>(null);
     const [replyAttachment, setReplyAttachment] = useState<AttachmentFile | null>(null);
     const [uploadingReplyAttachment, setUploadingReplyAttachment] = useState(false);
     const replyFileInputRef = useRef<HTMLInputElement>(null);
+    const replyTextInputRef = useRef<HTMLInputElement>(null);
+    const messageRowRefs = useRef<Record<number, HTMLDivElement | null>>({});
+    const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
     const [activeEmojiCategory, setActiveEmojiCategory] = useState(0);
     const [emojiSearch, setEmojiSearch] = useState("");
@@ -559,12 +579,75 @@ export const WhatsappInbox: React.FC<WhatsappInboxProps> = ({
     );
 
     useEffect(() => {
+        setReplyingToMessage(null);
+        setHighlightedMessageId(null);
         if (activeConversationId) {
             loadMessages(activeConversationId);
         } else {
             setMessages([]);
         }
     }, [activeConversationId, loadMessages]);
+
+    useEffect(() => {
+        return () => {
+            if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+        };
+    }, []);
+
+    const getQuoteSenderLabel = useCallback(
+        (target: { direction?: "inbound" | "outbound" | null; senderName?: string | null }) => {
+            if (target.senderName && target.senderName.trim()) return target.senderName.trim();
+            if (target.direction === "inbound") {
+                const activeConv = conversations.find((c) => c.id === activeConversationId);
+                return activeConv?.contactName || activeConv?.contactPhone || "Customer";
+            }
+            if (target.direction === "outbound") return "Team";
+            return "Message";
+        },
+        [conversations, activeConversationId]
+    );
+
+    const getQuoteSnippetText = useCallback(
+        (target: { messageType?: string; content?: string; mediaUrl?: string | null }) => {
+            const raw = String(target.content || "").trim();
+            const isPlaceholder =
+                !raw ||
+                raw === target.mediaUrl ||
+                raw.startsWith("Attachment (");
+            if (!isPlaceholder) return raw;
+            const kind =
+                target.messageType === "image" ||
+                target.messageType === "video" ||
+                target.messageType === "audio"
+                    ? target.messageType
+                    : detectMediaKindFromUrl(target.mediaUrl);
+            if (kind === "image") return "Photo";
+            if (kind === "video") return "Video";
+            if (kind === "audio") return "Audio";
+            if (target.mediaUrl || target.messageType === "document") return "Document";
+            return raw || "Message";
+        },
+        []
+    );
+
+    const handleStartQuoteReply = useCallback((msg: ConversationMessage) => {
+        setReplyingToMessage(msg);
+        setTimeout(() => {
+            replyTextInputRef.current?.focus();
+        }, 0);
+    }, []);
+
+    const handleJumpToMessage = useCallback((targetId?: number | null) => {
+        if (!targetId) return;
+        const rowEl = messageRowRefs.current[targetId];
+        if (!rowEl) return;
+        rowEl.scrollIntoView({ behavior: "smooth", block: "center" });
+        setHighlightedMessageId(targetId);
+        if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+        highlightTimerRef.current = setTimeout(() => {
+            setHighlightedMessageId((curr) => (curr === targetId ? null : curr));
+        }, 1800);
+    }, []);
 
     // ── Auto-scroll to bottom of chat only when needed ───────────────────────
     useEffect(() => {
@@ -710,10 +793,12 @@ export const WhatsappInbox: React.FC<WhatsappInboxProps> = ({
                         ? selectedTemplate.variables
                         : undefined,
                     buttons: selectedTemplate.buttons,
+                    replyToMessageId: replyingToMessage?.id || undefined,
                 }),
             });
             message.success(`Template "${selectedTemplate.name}" sent successfully!`);
             setTemplateModalOpen(false);
+            setReplyingToMessage(null);
             await loadMessages(activeConversationId, true);
             await loadConversations(true);
         } catch (err: any) {
@@ -748,10 +833,12 @@ export const WhatsappInbox: React.FC<WhatsappInboxProps> = ({
                     mediaUrl,
                     mediaType,
                     filename,
+                    replyToMessageId: replyingToMessage?.id || undefined,
                 }),
             });
 
             setReplyText("");
+            setReplyingToMessage(null);
             setReplyAttachment(null);
             if (replyFileInputRef.current) replyFileInputRef.current.value = "";
             setIsWindowOpen(true);
@@ -1960,23 +2047,103 @@ export const WhatsappInbox: React.FC<WhatsappInboxProps> = ({
                         ) : (
                             messages.map((m) => {
                                 const isOutbound = m.direction === "outbound";
+                                const isHighlighted = highlightedMessageId === m.id;
                                 const effectiveMediaType =
                                     m.messageType === "image" || m.messageType === "video" || m.messageType === "audio"
                                         ? m.messageType
                                         : detectMediaKindFromUrl(m.mediaUrl);
+                                const quotedMediaKind = m.replyTo?.mediaUrl
+                                    ? (m.replyTo.messageType === "image" || m.replyTo.messageType === "video" || m.replyTo.messageType === "audio"
+                                        ? m.replyTo.messageType
+                                        : detectMediaKindFromUrl(m.replyTo.mediaUrl))
+                                    : null;
+                                const canReply = m.status !== "failed";
                                 return (
                                     <div
                                         key={m.id}
-                                        className={`flex flex-col w-full min-w-0 ${isOutbound ? "items-end" : "items-start"}`}
+                                        ref={(el) => {
+                                            messageRowRefs.current[m.id] = el;
+                                        }}
+                                        className={`group flex w-full min-w-0 items-center gap-1.5 transition-colors duration-500 rounded-xl px-1 py-0.5 ${
+                                            isOutbound ? "justify-end" : "justify-start"
+                                        } ${isHighlighted ? "bg-[#00a884]/15" : ""}`}
                                     >
+                                        {/* Hover Reply Button (left side for outbound messages) */}
+                                        {isOutbound && canReply && (
+                                            <Tooltip title="Reply with quote">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleStartQuoteReply(m)}
+                                                    aria-label="Reply to message"
+                                                    className="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity w-7 h-7 rounded-full bg-white/90 hover:bg-white text-[#54656f] hover:text-[#00a884] shadow-xs border border-black/5 flex items-center justify-center flex-shrink-0 cursor-pointer"
+                                                >
+                                                    <BsReply className="text-[15px]" />
+                                                </button>
+                                            </Tooltip>
+                                        )}
+
                                         <div
                                             style={{
                                                 backgroundColor: isOutbound ? "#d9fdd3" : "#ffffff",
                                                 borderRadius: isOutbound ? "12px 12px 2px 12px" : "12px 12px 12px 2px",
-                                                boxShadow: "0 1px 0.5px rgba(11,20,26,0.13)",
+                                                boxShadow: isHighlighted
+                                                    ? "0 0 0 2px #00a884, 0 2px 6px rgba(0,168,132,0.22)"
+                                                    : "0 1px 0.5px rgba(11,20,26,0.13)",
                                             }}
-                                            className="max-w-[min(75%,620px)] w-fit min-w-0 overflow-hidden px-3.5 py-2 text-sm relative"
+                                            className="max-w-[min(75%,620px)] w-fit min-w-0 overflow-hidden px-3.5 py-2 text-sm relative transition-shadow"
                                         >
+                                            {/* Contextual Quoted Message Card */}
+                                            {m.replyTo && (
+                                                <div
+                                                    role={m.replyTo.id ? "button" : undefined}
+                                                    tabIndex={m.replyTo.id ? 0 : undefined}
+                                                    onClick={() => handleJumpToMessage(m.replyTo?.id)}
+                                                    onKeyDown={(e) => {
+                                                        if (e.key === "Enter" || e.key === " ") {
+                                                            e.preventDefault();
+                                                            handleJumpToMessage(m.replyTo?.id);
+                                                        }
+                                                    }}
+                                                    style={{
+                                                        backgroundColor: isOutbound ? "rgba(11, 20, 26, 0.05)" : "#f0f2f5",
+                                                        borderLeft: `3.5px solid ${
+                                                            m.replyTo.direction === "outbound" ? "#00a884" : "#53bdeb"
+                                                        }`,
+                                                    }}
+                                                    className={`mb-2 rounded-md px-2.5 py-1.5 flex items-center justify-between gap-2.5 min-w-0 max-w-full ${
+                                                        m.replyTo.id ? "cursor-pointer hover:brightness-95 transition-all" : ""
+                                                    }`}
+                                                >
+                                                    <div className="min-w-0 flex-1 overflow-hidden">
+                                                        <div className="flex items-center gap-2 text-[11px] leading-tight mb-0.5 min-w-0">
+                                                            <span
+                                                                className="font-semibold truncate"
+                                                                style={{
+                                                                    color: m.replyTo.direction === "outbound" ? "#008069" : "#0284c7",
+                                                                }}
+                                                            >
+                                                                {getQuoteSenderLabel(m.replyTo)}
+                                                            </span>
+                                                            {m.replyTo.createdAt && (
+                                                                <span className="text-[10px] text-[#667781] flex-shrink-0">
+                                                                    {dayjs(m.replyTo.createdAt).format("DD-MM-YYYY HH:mm")}
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                        <div className="text-xs text-[#3b4a54] line-clamp-2 break-words [overflow-wrap:anywhere] leading-snug">
+                                                            {getQuoteSnippetText(m.replyTo)}
+                                                        </div>
+                                                    </div>
+                                                    {quotedMediaKind === "image" && m.replyTo.mediaUrl && (
+                                                        <img
+                                                            src={m.replyTo.mediaUrl}
+                                                            alt="Quoted attachment"
+                                                            className="w-10 h-10 rounded object-cover flex-shrink-0"
+                                                        />
+                                                    )}
+                                                </div>
+                                            )}
+
                                             {/* Media Attachment Rendering */}
                                             {m.mediaUrl && (
                                                 <div className="mb-1.5 rounded-lg overflow-hidden max-w-full min-w-0">
@@ -2063,6 +2230,20 @@ export const WhatsappInbox: React.FC<WhatsappInboxProps> = ({
                                                 )}
                                             </div>
                                         </div>
+
+                                        {/* Hover Reply Button (right side for inbound messages) */}
+                                        {!isOutbound && canReply && (
+                                            <Tooltip title="Reply with quote">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleStartQuoteReply(m)}
+                                                    aria-label="Reply to message"
+                                                    className="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity w-7 h-7 rounded-full bg-white/90 hover:bg-white text-[#54656f] hover:text-[#00a884] shadow-xs border border-black/5 flex items-center justify-center flex-shrink-0 cursor-pointer"
+                                                >
+                                                    <BsReply className="text-[15px]" />
+                                                </button>
+                                            </Tooltip>
+                                        )}
                                     </div>
                                 );
                             })
@@ -2101,6 +2282,56 @@ export const WhatsappInbox: React.FC<WhatsappInboxProps> = ({
                             accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.txt"
                             onChange={handleSelectReplyFile}
                         />
+
+                        {/* Selected Quote-Reply Preview Bar */}
+                        {replyingToMessage && (
+                            <div
+                                style={{
+                                    borderLeft: `4px solid ${
+                                        replyingToMessage.direction === "outbound" ? "#00a884" : "#53bdeb"
+                                    }`,
+                                }}
+                                className="px-3 py-2 bg-[#f0f2f5] rounded-lg flex items-center justify-between gap-3 min-w-0"
+                            >
+                                <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                                    <div className="min-w-0 flex-1 overflow-hidden">
+                                        <div className="flex items-center gap-2 text-xs leading-tight mb-0.5 min-w-0">
+                                            <span
+                                                className="font-semibold truncate"
+                                                style={{
+                                                    color: replyingToMessage.direction === "outbound" ? "#008069" : "#0284c7",
+                                                }}
+                                            >
+                                                {getQuoteSenderLabel(replyingToMessage)}
+                                            </span>
+                                            <span className="text-[11px] text-[#667781] flex-shrink-0">
+                                                {dayjs(replyingToMessage.createdAt).format("DD-MM-YYYY HH:mm")}
+                                            </span>
+                                        </div>
+                                        <div className="text-xs text-[#54656f] truncate">
+                                            {getQuoteSnippetText(replyingToMessage)}
+                                        </div>
+                                    </div>
+                                    {replyingToMessage.mediaUrl &&
+                                        (replyingToMessage.messageType === "image" ||
+                                            detectMediaKindFromUrl(replyingToMessage.mediaUrl) === "image") && (
+                                            <img
+                                                src={replyingToMessage.mediaUrl}
+                                                alt="Reply target"
+                                                className="w-10 h-10 object-cover rounded flex-shrink-0"
+                                            />
+                                        )}
+                                </div>
+                                <Button
+                                    type="text"
+                                    size="small"
+                                    shape="circle"
+                                    aria-label="Cancel quote reply"
+                                    icon={<CloseCircleOutlined className="text-[#667781] hover:text-red-500" />}
+                                    onClick={() => setReplyingToMessage(null)}
+                                />
+                            </div>
+                        )}
 
                         {/* Selected Media Attachment Preview Pill */}
                         {replyAttachment && (
@@ -2177,15 +2408,23 @@ export const WhatsappInbox: React.FC<WhatsappInboxProps> = ({
                             {/* Input Box */}
                             <div className="flex-1 rounded-lg px-3 py-1.5 shadow-xs flex items-center bg-white border border-gray-200">
                                 <input
+                                    ref={replyTextInputRef}
                                     type="text"
                                     placeholder={
                                         replyAttachment
                                             ? `Add caption for ${replyAttachment.file.name}...`
+                                            : replyingToMessage
+                                            ? `Reply to ${getQuoteSenderLabel(replyingToMessage)} (Press Enter to send, Esc to cancel)`
                                             : "Type a message (Press Enter to send)"
                                     }
                                     value={replyText}
                                     onChange={(e) => setReplyText(e.target.value)}
                                     onKeyDown={(e) => {
+                                        if (e.key === "Escape" && replyingToMessage) {
+                                            e.preventDefault();
+                                            setReplyingToMessage(null);
+                                            return;
+                                        }
                                         if (e.key === "Enter" && !e.shiftKey) {
                                             e.preventDefault();
                                             handleSendReply();

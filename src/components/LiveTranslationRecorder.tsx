@@ -18,6 +18,7 @@ import {
   isEmbeddedWebView,
   isIOSOrIPadOS,
   releaseMicrophoneStream,
+  shouldUseSafeAudioPipeline,
   suspendSharedAnalyserAudioContext,
 } from "../utils/microphoneManager";
 
@@ -46,6 +47,7 @@ const LiveTranslationRecorder: React.FC<LiveTranslationRecorderProps> = ({
 
   const recordingRef = useRef(false);
   const startingRef = useRef(false);
+  const mountedRef = useRef(true);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const mimeTypeRef = useRef<string>("");
@@ -286,12 +288,12 @@ const LiveTranslationRecorder: React.FC<LiveTranslationRecorderProps> = ({
     [cleanupMonitoring, releaseActiveStream],
   );
 
-  const monitorAudioAndVad = (stream: MediaStream) => {
-    // In embedded WebViews (e.g., Neorcha on iPadOS WKWebView), simultaneously attaching
-    // the live microphone MediaStream to both MediaRecorder and WebAudio createMediaStreamSource
-    // can crash the WebView's media/WebContent process and kill the session.
-    // Use safe click-to-talk with a max duration cap instead.
-    if (isEmbeddedWebView()) {
+  const monitorAudioAndVad = (stream: MediaStream, safeMode: boolean) => {
+    // On /client, iOS/iPadOS, and embedded WebViews (e.g., Neorcha WKWebView),
+    // simultaneously attaching the live microphone MediaStream to both MediaRecorder
+    // and WebAudio createMediaStreamSource can crash WebKit's media/WebContent process
+    // and kill the session. Use safe click-to-talk with a max duration cap instead.
+    if (safeMode) {
       hasSpeechRef.current = true;
       fallbackMaxTimerRef.current = setTimeout(() => {
         if (recordingRef.current) stopRecording(true, "max_duration");
@@ -300,7 +302,7 @@ const LiveTranslationRecorder: React.FC<LiveTranslationRecorderProps> = ({
     }
 
     try {
-      const audioContext = getSharedAnalyserAudioContext();
+      const audioContext = getSharedAnalyserAudioContext(mode);
       if (!audioContext) {
         hasSpeechRef.current = true;
         fallbackMaxTimerRef.current = setTimeout(() => {
@@ -392,9 +394,18 @@ const LiveTranslationRecorder: React.FC<LiveTranslationRecorderProps> = ({
     }
   };
 
-  const createSafeMediaRecorder = (stream: MediaStream, chosenMime: string): MediaRecorder => {
+  const createSafeMediaRecorder = (
+    stream: MediaStream,
+    chosenMime: string,
+    safeMode: boolean,
+  ): MediaRecorder => {
+    // In safe mode (/client, iOS/iPadOS, embedded WebViews like Neorcha), let the WebView
+    // pick its own native hardware-backed MediaRecorder container/codec without forcing mimeType.
+    if (safeMode || !chosenMime) {
+      return new MediaRecorder(stream);
+    }
     try {
-      return new MediaRecorder(stream, chosenMime ? { mimeType: chosenMime } : undefined);
+      return new MediaRecorder(stream, { mimeType: chosenMime });
     } catch {
       return new MediaRecorder(stream);
     }
@@ -412,19 +423,29 @@ const LiveTranslationRecorder: React.FC<LiveTranslationRecorderProps> = ({
         return;
       }
 
-      // Stop any active TTS and cleanly release playback AudioContext BEFORE requesting the mic
-      // so embedded WebViews (like Neorcha) never experience a playback/capture AVAudioSession conflict.
-      await translatedAudioPlayer.prepareForMicCapture();
-
       const embedded = isEmbeddedWebView();
-      let stream = await acquireMicrophoneStream();
+      const safeMode = shouldUseSafeAudioPipeline(mode);
 
-      const supportedMimeTypes = getSupportedMimeTypes();
+      // Stop any active TTS synchronously BEFORE requesting the mic so user-gesture
+      // activation is preserved and embedded WebViews (like Neorcha) never experience
+      // a playback/capture AVAudioSession conflict.
+      translatedAudioPlayer.prepareForMicCapture();
+
+      let stream = await acquireMicrophoneStream({ safeMode });
+
+      // If the component unmounted while waiting for getUserMedia, release immediately
+      if (!mountedRef.current) {
+        releaseMicrophoneStream(stream, { hardStop: true });
+        translatedAudioPlayer.setMicCapturing(false);
+        return;
+      }
+
+      const supportedMimeTypes = safeMode ? [] : getSupportedMimeTypes();
       const chosenMime = supportedMimeTypes[0] || "";
       mimeTypeRef.current = chosenMime;
 
       const initAndStartRecorder = (targetStream: MediaStream): MediaRecorder => {
-        const rec = createSafeMediaRecorder(targetStream, chosenMime);
+        const rec = createSafeMediaRecorder(targetStream, chosenMime, safeMode);
         const chunks: Blob[] = [];
 
         rec.ondataavailable = (event) => {
@@ -434,16 +455,17 @@ const LiveTranslationRecorder: React.FC<LiveTranslationRecorderProps> = ({
         };
 
         rec.onstop = () => {
-          const actualMimeType = rec.mimeType || chosenMime || "audio/webm";
+          const actualMimeType =
+            rec.mimeType || chosenMime || (isIOSOrIPadOS() ? "audio/mp4" : "audio/webm");
           const audioBlob = new Blob(chunks, { type: actualMimeType });
 
           // Release/mute stream ONLY after MediaRecorder has finalized its output buffer
           releaseActiveStream(embedded);
 
-          // Unlock audio playback on non-iOS desktop browsers after capture finishes;
-          // on iOS/iPadOS & embedded WebViews, avoid immediate silent playback bounce so
-          // AVAudioSession stays stable and standalone iPad mic tracks stay live without re-prompting.
-          if (!embedded && !isIOSOrIPadOS()) {
+          // Unlock audio playback only on non-safe-mode desktop browsers after capture finishes;
+          // on /client, iOS/iPadOS, and embedded WebViews, never trigger silent playback bounce
+          // so AVAudioSession stays completely stable.
+          if (!safeMode) {
             try {
               translatedAudioPlayer.unlockAudio();
             } catch {}
@@ -480,8 +502,14 @@ const LiveTranslationRecorder: React.FC<LiveTranslationRecorderProps> = ({
       try {
         recorder = initAndStartRecorder(stream);
       } catch {
-        // Cached stream may have become stale on iOS; re-acquire a fresh stream once
-        stream = await acquireMicrophoneStream({ forceFresh: true });
+        // Always stop the failed stream before re-acquiring so two mic streams never overlap
+        releaseMicrophoneStream(stream, { hardStop: true });
+        stream = await acquireMicrophoneStream({ forceFresh: true, safeMode });
+        if (!mountedRef.current) {
+          releaseMicrophoneStream(stream, { hardStop: true });
+          translatedAudioPlayer.setMicCapturing(false);
+          return;
+        }
         recorder = initAndStartRecorder(stream);
       }
 
@@ -490,7 +518,7 @@ const LiveTranslationRecorder: React.FC<LiveTranslationRecorderProps> = ({
       setRecording(true);
       mediaRecorderRef.current = recorder;
 
-      monitorAudioAndVad(stream);
+      monitorAudioAndVad(stream, safeMode);
     } catch (error: any) {
       console.error("[LiveTranslationMic] Error accessing microphone:", error);
       translatedAudioPlayer.setMicCapturing(false);
@@ -529,7 +557,9 @@ const LiveTranslationRecorder: React.FC<LiveTranslationRecorderProps> = ({
   };
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       stopRecording(false, "unmount");
     };
   }, [stopRecording]);

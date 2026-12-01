@@ -14,9 +14,9 @@ import { translatedAudioPlayer } from "../utils/audioPlayer";
 import {
   acquireMicrophoneStream,
   getSharedAnalyserAudioContext,
-  isEmbeddedWebView,
   isIOSOrIPadOS,
   releaseMicrophoneStream,
+  shouldUseSafeAudioPipeline,
   suspendSharedAnalyserAudioContext,
 } from "../utils/microphoneManager";
 
@@ -39,6 +39,7 @@ const AudioRecorder: React.FC<AudioRecorderProps> = ({
   const [countdown, setCountdown] = useState(0);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const startingRef = useRef(false);
+  const mountedRef = useRef(true);
   const streamRef = useRef<MediaStream | null>(null);
   const audioChunks = useRef<Blob[]>([]);
   const mediaSourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
@@ -145,10 +146,10 @@ const AudioRecorder: React.FC<AudioRecorderProps> = ({
     setCountdown(0);
   };
 
-  const monitorAudioLevel = (stream: MediaStream) => {
-    if (isEmbeddedWebView()) return;
+  const monitorAudioLevel = (stream: MediaStream, safeMode: boolean) => {
+    if (safeMode) return;
     try {
-      const audioContext = getSharedAnalyserAudioContext();
+      const audioContext = getSharedAnalyserAudioContext(mode);
       if (!audioContext) return;
       
       const analyser = audioContext.createAnalyser();
@@ -227,10 +228,17 @@ const AudioRecorder: React.FC<AudioRecorderProps> = ({
       audioChunks.current = [];
       console.log("[Mic] Requesting microphone access...");
 
-      await translatedAudioPlayer.prepareForMicCapture();
-      let stream = await acquireMicrophoneStream();
+      const safeMode = shouldUseSafeAudioPipeline(mode);
+      translatedAudioPlayer.prepareForMicCapture();
+      let stream = await acquireMicrophoneStream({ safeMode });
 
-      const supportedMimeTypes = getSupportedMimeTypes();
+      if (!mountedRef.current) {
+        releaseMicrophoneStream(stream, { hardStop: true });
+        translatedAudioPlayer.setMicCapturing(false);
+        return;
+      }
+
+      const supportedMimeTypes = safeMode ? [] : getSupportedMimeTypes();
       const mimeType = supportedMimeTypes[0];
 
       console.log("[Mic] Supported MIME types:", supportedMimeTypes);
@@ -238,13 +246,14 @@ const AudioRecorder: React.FC<AudioRecorderProps> = ({
 
       const initAndStartRecorder = (targetStream: MediaStream): MediaRecorder => {
         let rec: MediaRecorder;
-        try {
-          rec = new MediaRecorder(
-            targetStream,
-            mimeType ? { mimeType } : undefined,
-          );
-        } catch {
+        if (safeMode || !mimeType) {
           rec = new MediaRecorder(targetStream);
+        } else {
+          try {
+            rec = new MediaRecorder(targetStream, { mimeType });
+          } catch {
+            rec = new MediaRecorder(targetStream);
+          }
         }
 
         rec.ondataavailable = (event) => {
@@ -255,7 +264,8 @@ const AudioRecorder: React.FC<AudioRecorderProps> = ({
 
         rec.onstop = async () => {
           try {
-            const actualMimeType = rec.mimeType || mimeType || "audio/webm";
+            const actualMimeType =
+              rec.mimeType || mimeType || (isIOSOrIPadOS() ? "audio/mp4" : "audio/webm");
             const audioBlob = new Blob(audioChunks.current, {
               type: actualMimeType,
             });
@@ -293,15 +303,21 @@ const AudioRecorder: React.FC<AudioRecorderProps> = ({
       try {
         recorder = initAndStartRecorder(stream);
       } catch {
-        stream = await acquireMicrophoneStream({ forceFresh: true });
+        releaseMicrophoneStream(stream, { hardStop: true });
+        stream = await acquireMicrophoneStream({ forceFresh: true, safeMode });
+        if (!mountedRef.current) {
+          releaseMicrophoneStream(stream, { hardStop: true });
+          translatedAudioPlayer.setMicCapturing(false);
+          return;
+        }
         recorder = initAndStartRecorder(stream);
       }
 
       mediaRecorderRef.current = recorder;
       streamRef.current = stream;
 
-      // Start audio level monitoring (skipped inside embedded WebViews for stability)
-      monitorAudioLevel(stream);
+      // Start audio level monitoring (skipped in safe mode / embedded WebViews for stability)
+      monitorAudioLevel(stream, safeMode);
 
       setRecording(true);
       setCanStop(true);
@@ -338,14 +354,22 @@ const AudioRecorder: React.FC<AudioRecorderProps> = ({
     }
     
     if (mediaRecorderRef.current && recording) {
+      const rec = mediaRecorderRef.current;
       try {
-        if (mediaRecorderRef.current.state === "recording") {
-          mediaRecorderRef.current.requestData();
+        if (!shouldUseSafeAudioPipeline(mode) && rec.state === "recording") {
+          rec.requestData();
         }
       } catch (e) {
         console.warn("[Mic] requestData error:", e);
       }
-      mediaRecorderRef.current.stop();
+      try {
+        if (rec.state !== "inactive") {
+          rec.stop();
+        }
+      } catch (e) {
+        console.warn("[Mic] stop error:", e);
+        cleanupStream(true);
+      }
       setRecording(false);
       setCanStop(false);
       console.log("[Mic] Recording stopped after", elapsed, "ms, audio level:", audioLevel);
@@ -449,6 +473,25 @@ const AudioRecorder: React.FC<AudioRecorderProps> = ({
       senderMode: mode,
     });
   };
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      const rec = mediaRecorderRef.current;
+      mediaRecorderRef.current = null;
+      if (rec && rec.state !== "inactive") {
+        try {
+          rec.onstop = null;
+          rec.onerror = null;
+          rec.ondataavailable = null;
+          rec.stop();
+        } catch {}
+      }
+      cleanupStream(true);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   if (!isInitialized) {
     return (

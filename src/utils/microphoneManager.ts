@@ -17,9 +17,11 @@
  */
 
 const GLOBAL_STREAM_KEY = "__nobstacleCachedMicStream";
+const GLOBAL_ACTIVE_STREAM_KEY = "__nobstacleActiveMicStream";
 const GLOBAL_ANALYSER_CTX_KEY = "__nobstacleSharedAnalyserCtx";
 
 let cachedStream: MediaStream | null = null;
+let activeStreamRef: MediaStream | null = null;
 let sharedAnalyserAudioCtx: AudioContext | null = null;
 let pendingAcquirePromise: Promise<MediaStream> | null = null;
 let pageHideAttached = false;
@@ -43,6 +45,41 @@ function setGlobalCachedStream(stream: MediaStream | null): void {
   }
 }
 
+function getGlobalActiveStream(): MediaStream | null {
+  if (activeStreamRef) return activeStreamRef;
+  if (typeof globalThis !== "undefined") {
+    const existing = (globalThis as any)[GLOBAL_ACTIVE_STREAM_KEY] as MediaStream | null | undefined;
+    if (existing) {
+      activeStreamRef = existing;
+      return existing;
+    }
+  }
+  return null;
+}
+
+function setGlobalActiveStream(stream: MediaStream | null): void {
+  activeStreamRef = stream;
+  if (typeof globalThis !== "undefined") {
+    (globalThis as any)[GLOBAL_ACTIVE_STREAM_KEY] = stream;
+  }
+}
+
+function hardStopStreamTracks(stream: MediaStream | null): void {
+  if (!stream) return;
+  stream.getTracks().forEach((track) => {
+    try {
+      track.onended = null;
+      track.stop();
+    } catch {}
+  });
+}
+
+export function isClientRoute(): boolean {
+  if (typeof window === "undefined") return false;
+  const pathname = window.location?.pathname || "";
+  return pathname === "/client" || pathname.startsWith("/client/");
+}
+
 export function isIOSOrIPadOS(): boolean {
   if (typeof navigator === "undefined") return false;
   const ua = navigator.userAgent || "";
@@ -58,7 +95,6 @@ export function isStandalonePWA(): boolean {
   if ((navigator as any).standalone === true) return true;
   try {
     if (window.matchMedia?.("(display-mode: standalone)")?.matches) return true;
-    if (window.matchMedia?.("(display-mode: fullscreen)")?.matches) return true;
   } catch {}
   return false;
 }
@@ -68,7 +104,7 @@ export function isEmbeddedWebView(): boolean {
     return false;
   }
 
-  // If rendered inside an iframe (e.g., Neorcha container or desk wrapper)
+  // 1. Rendered inside an iframe (e.g., Neorcha container or desk wrapper)
   try {
     if (window.self !== window.top) return true;
   } catch {
@@ -78,36 +114,61 @@ export function isEmbeddedWebView(): boolean {
   const ua = navigator.userAgent || "";
   const referrer = typeof document !== "undefined" ? document.referrer || "" : "";
 
-  // Explicit embedded WebView / Neorcha identifiers
-  if (/Neorcha|\bwv\b|WebView/i.test(ua) || /neorcha/i.test(referrer)) {
+  // 2. Explicit embedded WebView / Neorcha / Electron / CEF / WebView2 identifiers
+  if (
+    /Neorcha|\bwv\b|WebView|Electron/i.test(ua) ||
+    /neorcha/i.test(referrer) ||
+    Boolean((window as any).chrome?.webview) ||
+    Boolean((window as any).cefSharp) ||
+    Boolean((window as any).ReactNativeWebView)
+  ) {
     return true;
   }
 
-  // Standalone iPadOS/iOS Home Screen PWA is NOT an embedded third-party WebView
-  if (isStandalonePWA()) {
-    return false;
-  }
-
-  // Known standalone iOS browsers (Chrome, Firefox, Edge, Opera) use WKWebView internally
-  // and expose webkit.messageHandlers, so do NOT misclassify them as embedded host apps.
+  // 3. Known standalone iOS browsers (Chrome, Firefox, Edge, Opera) use WKWebView internally
+  //    and expose webkit.messageHandlers, so do NOT misclassify them as embedded host apps.
   const isStandaloneIOSBrowser = /CriOS|FxiOS|EdgiOS|OPiOS/i.test(ua);
   if (isStandaloneIOSBrowser) {
     return false;
   }
 
-  // Custom host-app bridge injected by native iOS WKWebView wrappers (e.g. Neorcha)
+  // 4. Custom host-app bridge injected by native iOS WKWebView wrappers (e.g. Neorcha).
+  //    Checked BEFORE standalone/PWA checks because fullscreen kiosk WebViews often match
+  //    (display-mode: fullscreen) or (display-mode: standalone).
   const hasWebkitHandlers = Boolean((window as any).webkit?.messageHandlers);
   if (hasWebkitHandlers) {
     return true;
   }
 
-  // Standalone Mobile Safari includes both "Safari/" and "Version/" in its UA.
-  // iOS WKWebViews omit "Safari/" by default, and wrappers that spoof "Safari/604.1"
-  // typically omit "Version/".
+  // 5. True iOS Home Screen Safari web clips set navigator.standalone === true
+  if ((navigator as any).standalone === true) {
+    return false;
+  }
+
+  // 6. Standalone Mobile Safari includes both "Safari/" and "Version/" in its UA.
+  //    iOS WKWebViews omit "Safari/" by default, and wrappers that spoof "Safari/604.1"
+  //    typically omit "Version/".
   if (isIOSOrIPadOS() && (!/Safari\//i.test(ua) || !/Version\//i.test(ua))) {
     return true;
   }
 
+  return false;
+}
+
+/**
+ * Returns true when WebAudio AudioContext (for TTS playback or concurrent
+ * AnalyserNode VAD alongside MediaRecorder) must be strictly avoided.
+ *
+ * Host wrappers like Neorcha can spoof standard Safari/Chrome User-Agents,
+ * run top-level (not in an iframe), or run fullscreen, making UA-only detection
+ * fallible. On /client, iOS/iPadOS, and embedded WebViews, using plain
+ * `{ audio: true }` + native MediaRecorder + HTMLAudioElement eliminates
+ * WebKit AVAudioSession / GPUProcess crashes completely.
+ */
+export function shouldUseSafeAudioPipeline(mode?: "client" | "header"): boolean {
+  if (isEmbeddedWebView()) return true;
+  if (mode === "client" || isClientRoute()) return true;
+  if (isIOSOrIPadOS()) return true;
   return false;
 }
 
@@ -130,24 +191,25 @@ function attachPageHideCleanup() {
 }
 
 export function stopCachedMicrophoneStream(): void {
-  const stream = getGlobalCachedStream();
-  if (!stream) return;
+  const cached = getGlobalCachedStream();
+  const active = getGlobalActiveStream();
   setGlobalCachedStream(null);
+  setGlobalActiveStream(null);
 
-  stream.getTracks().forEach((track) => {
-    try {
-      track.onended = null;
-      track.stop();
-    } catch {}
-  });
+  hardStopStreamTracks(cached);
+  if (active && active !== cached) {
+    hardStopStreamTracks(active);
+  }
 }
 
 export async function acquireMicrophoneStream(options?: {
   forceFresh?: boolean;
+  safeMode?: boolean;
 }): Promise<MediaStream> {
   attachPageHideCleanup();
 
   const embedded = isEmbeddedWebView();
+  const safeMode = Boolean(options?.safeMode) || shouldUseSafeAudioPipeline();
   const existing = getGlobalCachedStream();
 
   if (!options?.forceFresh && !embedded && hasLiveAudioTrack(existing)) {
@@ -156,11 +218,19 @@ export async function acquireMicrophoneStream(options?: {
         track.enabled = true;
       }
     });
+    setGlobalActiveStream(existing);
     return existing;
   }
 
   if (options?.forceFresh) {
     stopCachedMicrophoneStream();
+  } else if (embedded) {
+    // Ensure no orphaned uncached capture stream is still live before starting a new one
+    const active = getGlobalActiveStream();
+    if (active && active !== existing) {
+      setGlobalActiveStream(null);
+      hardStopStreamTracks(active);
+    }
   }
 
   // Deduplicate concurrent getUserMedia calls (e.g. rapid double-tap on kiosk iPad)
@@ -170,8 +240,8 @@ export async function acquireMicrophoneStream(options?: {
 
   pendingAcquirePromise = (async () => {
     let stream: MediaStream;
-    if (embedded) {
-      // Embedded WebViews (e.g., Neorcha) work most reliably with plain { audio: true }
+    if (safeMode) {
+      // Embedded WebViews (e.g., Neorcha) & iOS/client displays work most reliably with plain { audio: true }
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     } else {
       try {
@@ -193,12 +263,25 @@ export async function acquireMicrophoneStream(options?: {
       }
     }
 
+    setGlobalActiveStream(stream);
+
     if (!embedded) {
       setGlobalCachedStream(stream);
       stream.getAudioTracks().forEach((track) => {
         track.onended = () => {
           if (getGlobalCachedStream() === stream) {
             setGlobalCachedStream(null);
+          }
+          if (getGlobalActiveStream() === stream) {
+            setGlobalActiveStream(null);
+          }
+        };
+      });
+    } else {
+      stream.getAudioTracks().forEach((track) => {
+        track.onended = () => {
+          if (getGlobalActiveStream() === stream) {
+            setGlobalActiveStream(null);
           }
         };
       });
@@ -222,20 +305,18 @@ export function releaseMicrophoneStream(
 
   const embedded = isEmbeddedWebView();
   const isLive = hasLiveAudioTrack(stream);
-  // On standalone devices (e.g. independent iPad Safari/PWA), never hard-stop a still-live
-  // cached stream unless explicitly forced because tracks are dead; muting keeps permission active.
-  const shouldHardStop = embedded || (Boolean(options?.hardStop) && !isLive);
+  // Hard-stop in embedded WebViews, when explicitly forced on error/retry, or when tracks are already dead.
+  // On standalone devices (e.g. independent iPad Safari/PWA), mute still-live cached tracks so permission persists.
+  const shouldHardStop = embedded || Boolean(options?.hardStop) || !isLive;
 
   if (shouldHardStop) {
     if (getGlobalCachedStream() === stream) {
       setGlobalCachedStream(null);
     }
-    stream.getTracks().forEach((track) => {
-      try {
-        track.onended = null;
-        track.stop();
-      } catch {}
-    });
+    if (getGlobalActiveStream() === stream) {
+      setGlobalActiveStream(null);
+    }
+    hardStopStreamTracks(stream);
     return;
   }
 
@@ -250,10 +331,10 @@ export function releaseMicrophoneStream(
   });
 }
 
-export function getSharedAnalyserAudioContext(): AudioContext | null {
+export function getSharedAnalyserAudioContext(mode?: "client" | "header"): AudioContext | null {
   if (typeof window === "undefined") return null;
-  // Never allocate a WebAudio AudioContext inside embedded WebViews (e.g. Neorcha)
-  if (isEmbeddedWebView()) return null;
+  // Never allocate a WebAudio AudioContext on /client, iOS/iPadOS, or embedded WebViews (e.g. Neorcha)
+  if (shouldUseSafeAudioPipeline(mode)) return null;
 
   if (!sharedAnalyserAudioCtx && typeof globalThis !== "undefined") {
     sharedAnalyserAudioCtx = (globalThis as any)[GLOBAL_ANALYSER_CTX_KEY] ?? null;

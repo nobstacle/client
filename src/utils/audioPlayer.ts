@@ -1,6 +1,6 @@
 "use client";
 
-import { isEmbeddedWebView } from "./microphoneManager";
+import { shouldUseSafeAudioPipeline } from "./microphoneManager";
 
 export interface PlayTranslatedAudioOptions {
   messageId?: string | number;
@@ -102,51 +102,45 @@ class TranslatedAudioPlayer {
   }
 
   setMicCapturing(active: boolean) {
+    const wasCapturing = this.micCapturing;
     this.micCapturing = active;
+    // If translated TTS arrived while the user was speaking, play it only after mic capture ends
+    if (wasCapturing && !active && this.queue.length > 0 && !this.isPlaying) {
+      setTimeout(() => {
+        if (!this.micCapturing && !this.isPlaying && this.queue.length > 0) {
+          void this.playNext();
+        }
+      }, 120);
+    }
   }
 
-  async prepareForMicCapture(): Promise<void> {
+  prepareForMicCapture(): void {
     this.micCapturing = true;
-    const embedded = isEmbeddedWebView();
+    const safeMode = shouldUseSafeAudioPipeline();
     try {
       this.stopAll();
     } catch {}
 
-    // Release HTMLAudioElement playback completely so iOS AVAudioSession is idle
+    // Pause HTMLAudioElement cleanly without triggering empty-src load() error events
     if (this.sharedAudio) {
       try {
-        this.sharedAudio.pause();
-        this.sharedAudio.currentTime = 0;
-        if (embedded && this.sharedAudio.src) {
-          this.sharedAudio.removeAttribute("src");
-          this.sharedAudio.load();
+        if (!this.sharedAudio.paused) {
+          this.sharedAudio.pause();
         }
+        this.sharedAudio.currentTime = 0;
       } catch {}
     }
 
     if (this.audioCtx && this.audioCtx.state !== "closed") {
       try {
-        if (embedded) {
-          // Fully close playback AudioContext in embedded WebViews so zero WebAudio
-          // graph stays attached when WKWebView switches AVAudioSession to PlayAndRecord.
+        if (safeMode) {
           const ctxToClose = this.audioCtx;
           this.audioCtx = null;
-          await Promise.race([
-            ctxToClose.close(),
-            new Promise((resolve) => setTimeout(resolve, 150)),
-          ]).catch(() => {});
+          ctxToClose.close().catch(() => {});
         } else if (this.audioCtx.state === "running") {
-          await Promise.race([
-            this.audioCtx.suspend(),
-            new Promise((resolve) => setTimeout(resolve, 150)),
-          ]).catch(() => {});
+          this.audioCtx.suspend().catch(() => {});
         }
       } catch {}
-    }
-
-    // Give iOS WKWebView a brief moment to settle AVAudioSession before getUserMedia()
-    if (embedded) {
-      await new Promise((resolve) => setTimeout(resolve, 60));
     }
   }
 
@@ -154,12 +148,10 @@ class TranslatedAudioPlayer {
     if (typeof window === "undefined" || this.micCapturing) return;
     this.attachGlobalUnlockListeners();
 
-    const embedded = isEmbeddedWebView();
-
-    // In embedded WebViews (e.g. Neorcha WKWebView), NEVER proactively allocate a
-    // WebAudio AudioContext or play a silent WAV on random screen taps — doing so
+    // On /client, iOS/iPadOS, and embedded WebViews (e.g. Neorcha WKWebView), NEVER proactively
+    // allocate a WebAudio AudioContext or play a silent WAV on random screen taps — doing so
     // locks iOS AVAudioSession into Playback mode and triggers crashes when mic capture starts.
-    if (embedded) {
+    if (shouldUseSafeAudioPipeline()) {
       this.audioUnlocked = true;
       return;
     }
@@ -270,7 +262,8 @@ class TranslatedAudioPlayer {
 
     this.attachGlobalUnlockListeners();
     this.queue.push(options);
-    if (!this.isPlaying) {
+    // Never start audio playback while the microphone is actively capturing
+    if (!this.isPlaying && !this.micCapturing) {
       void this.playNext();
     }
   }
@@ -323,6 +316,11 @@ class TranslatedAudioPlayer {
   }
 
   private async playNext() {
+    if (this.micCapturing) {
+      this.isPlaying = false;
+      this.setPlayingId(null);
+      return;
+    }
     if (this.queue.length === 0) {
       this.isPlaying = false;
       this.setPlayingId(null);
@@ -336,17 +334,18 @@ class TranslatedAudioPlayer {
     let playedSuccessfully = false;
 
     if (nextItem.audioUrl) {
-      // 1. Try playing via persistent WebAudio AudioContext first (most reliable for WebSocket events)
+      // 1. Try playing via persistent WebAudio AudioContext first (desktop non-client browsers)
       playedSuccessfully = await this.playViaWebAudio(nextItem.audioUrl);
 
-      // 2. Fallback to HTMLAudioElement if WebAudio was suspended or couldn't decode
+      // 2. Fallback to HTMLAudioElement if WebAudio was skipped/suspended or couldn't decode
       if (!playedSuccessfully) {
         playedSuccessfully = await this.playViaHtmlAudio(nextItem.audioUrl);
       }
     }
 
-    // 3. Fallback to browser SpeechSynthesis
-    if (!playedSuccessfully && nextItem.fallbackText?.trim()) {
+    // 3. Fallback to browser SpeechSynthesis (skip on /client, iOS/iPadOS, and embedded WebViews
+    //    because AVSpeechSynthesizer inside WKWebView hijacks AVAudioSession and conflicts with mic capture)
+    if (!playedSuccessfully && nextItem.fallbackText?.trim() && !shouldUseSafeAudioPipeline()) {
       playedSuccessfully = await this.playViaSpeechSynthesis(
         nextItem.fallbackText.trim(),
         nextItem.langCode,
@@ -381,7 +380,7 @@ class TranslatedAudioPlayer {
   }
 
   private async playViaWebAudio(audioUrl: string): Promise<boolean> {
-    if (isEmbeddedWebView()) return false;
+    if (shouldUseSafeAudioPipeline()) return false;
     try {
       const ctx = this.getOrCreateAudioContext();
       if (!ctx) return false;
