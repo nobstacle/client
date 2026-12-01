@@ -1390,13 +1390,13 @@ export const WhatsappInbox: React.FC<WhatsappInboxProps> = ({
     }
 
     return (
-        <div className="bg-[#f0f2f5] rounded-xl border border-gray-200 shadow-sm overflow-hidden flex flex-col md:flex-row h-[calc(100vh-140px)] min-h-[560px] max-h-[880px] w-full max-w-full min-w-0 font-sans">
+        <div className="bg-[#ffffff] rounded-xl border border-gray-200 shadow-sm overflow-hidden grid grid-cols-1 md:grid-cols-[410px_minmax(0,1fr)] lg:grid-cols-[440px_minmax(0,1fr)] xl:grid-cols-[470px_minmax(0,1fr)] h-[calc(100vh-140px)] min-h-[560px] max-h-[880px] w-full max-w-full min-w-0 font-sans">
             {/* ══════════════════════════════════════════════════════════════════
                 LEFT PANEL: WHATSAPP DESKTOP CHAT LIST & OUTLOOK CATEGORIES
             ══════════════════════════════════════════════════════════════════ */}
-            <div className="w-full md:w-[340px] lg:w-[390px] md:flex-shrink-0 min-w-0 border-r border-[#e9edef] flex flex-col bg-white overflow-hidden">
+            <div className="w-full min-w-0 h-full min-h-0 border-r border-[#e9edef] flex flex-col bg-[#ffffff] overflow-hidden">
                 {/* 1. Header Toolbar (WhatsApp Desktop Style) */}
-                <div className="h-16 px-4 bg-[#f0f2f5] border-b border-[#e9edef] flex items-center justify-between">
+                <div className="h-16 px-4 bg-[#ffffff] border-b border-[#e9edef] flex items-center justify-between">
                     <div className="flex items-center gap-2.5">
                         <Avatar
                             size={40}
@@ -1460,47 +1460,36 @@ export const WhatsappInbox: React.FC<WhatsappInboxProps> = ({
                     </div>
                 </div>
 
-                {/* 2.5 Status Tabs: Open (Unresolved) vs Resolved vs All */}
-                <div className="px-3 pt-2 pb-1.5 bg-white border-b border-[#f0f2f5]">
-                    <div className="bg-[#f0f2f5] p-1 rounded-lg flex items-center gap-1 text-xs">
+                {/* 2.5 & 3. WhatsApp Web Style Filter Pills (Status + Assignment) */}
+                <div className="px-3 pt-2 pb-2 bg-white border-b border-[#f0f2f5] space-y-2">
+                    {/* Row 1: Open, Resolved, All (WhatsApp Web Pill Style) */}
+                    <div className="flex items-center gap-2 flex-wrap">
                         <button
                             type="button"
                             onClick={() => setStatusFilter("open")}
-                            className={`flex-1 py-1 px-2 rounded-md transition-all flex items-center justify-center gap-1.5 font-medium ${
+                            className={`px-3.5 py-1 rounded-full text-[13px] border transition-colors inline-flex items-center gap-1.5 whitespace-nowrap ${
                                 statusFilter === "open"
-                                    ? "bg-white text-[#111b21] shadow-xs font-semibold"
-                                    : "text-[#54656f] hover:text-[#111b21]"
+                                    ? "bg-[#d9fdd3] text-[#008069] border-[#b7e4c7] font-semibold"
+                                    : "bg-white text-[#54656f] border-[#d1d7db] hover:bg-[#f5f6f6] font-medium"
                             }`}
                         >
                             <span>Open</span>
-                            {counts.open > 0 ? (
-                                <span
-                                    style={{ height: 16, minWidth: 16, lineHeight: "16px" }}
-                                    className={`text-[10px] font-bold rounded-full inline-flex items-center justify-center text-center flex-shrink-0 px-1 ${
-                                        statusFilter === "open" ? "bg-[#f5222d] text-white" : "bg-red-100 text-[#f5222d]"
-                                    }`}
-                                >
-                                    {counts.open}
-                                </span>
-                            ) : (
-                                <span className="text-[10px] text-[#8696a0]">0</span>
-                            )}
+                            <span className={`text-[12px] ${statusFilter === "open" ? "text-[#008069] font-semibold" : "text-[#667781]"}`}>
+                                {counts.open}
+                            </span>
                         </button>
 
                         <button
                             type="button"
                             onClick={() => setStatusFilter("resolved")}
-                            className={`flex-1 py-1 px-2 rounded-md transition-all flex items-center justify-center gap-1.5 font-medium ${
+                            className={`px-3.5 py-1 rounded-full text-[13px] border transition-colors inline-flex items-center gap-1.5 whitespace-nowrap ${
                                 statusFilter === "resolved"
-                                    ? "bg-white text-[#111b21] shadow-xs font-semibold"
-                                    : "text-[#54656f] hover:text-[#111b21]"
+                                    ? "bg-[#d9fdd3] text-[#008069] border-[#b7e4c7] font-semibold"
+                                    : "bg-white text-[#54656f] border-[#d1d7db] hover:bg-[#f5f6f6] font-medium"
                             }`}
                         >
-                            <CheckCircleOutlined className={statusFilter === "resolved" ? "text-green-600 text-xs" : "text-gray-400 text-xs"} />
                             <span>Resolved</span>
-                            <span className={`text-[10px] font-bold px-1.5 py-0.2 rounded-full ${
-                                statusFilter === "resolved" ? "bg-gray-200 text-gray-800" : "text-[#8696a0]"
-                            }`}>
+                            <span className={`text-[12px] ${statusFilter === "resolved" ? "text-[#008069] font-semibold" : "text-[#667781]"}`}>
                                 {counts.resolved}
                             </span>
                         </button>
@@ -1508,56 +1497,64 @@ export const WhatsappInbox: React.FC<WhatsappInboxProps> = ({
                         <button
                             type="button"
                             onClick={() => setStatusFilter(undefined)}
-                            className={`py-1 px-2.5 rounded-md transition-all flex items-center justify-center gap-1 font-medium ${
+                            className={`px-3.5 py-1 rounded-full text-[13px] border transition-colors inline-flex items-center gap-1.5 whitespace-nowrap ${
                                 statusFilter === undefined
-                                    ? "bg-white text-[#111b21] shadow-xs font-semibold"
-                                    : "text-[#54656f] hover:text-[#111b21]"
+                                    ? "bg-[#d9fdd3] text-[#008069] border-[#b7e4c7] font-semibold"
+                                    : "bg-white text-[#54656f] border-[#d1d7db] hover:bg-[#f5f6f6] font-medium"
                             }`}
                         >
                             <span>All</span>
-                            <span className="text-[10px] text-[#8696a0] font-bold">{counts.all}</span>
+                            <span className={`text-[12px] ${statusFilter === undefined ? "text-[#008069] font-semibold" : "text-[#667781]"}`}>
+                                {counts.all}
+                            </span>
                         </button>
                     </div>
-                </div>
 
-                {/* 3. Filter Chips (All, Assigned to me, Unassigned) */}
-                <div className="px-3 pt-2.5 pb-2 bg-white border-b border-[#f0f2f5] space-y-2">
-                    <div className="flex items-center gap-1.5">
-                        {/* All */}
+                    {/* Row 2: All, Assigned to me, Unassigned (WhatsApp Web Pill Style) */}
+                    <div className="flex items-center gap-2 flex-wrap">
                         <button
+                            type="button"
                             onClick={() => setScope("all")}
-                            className={`px-3 py-1 rounded-full text-xs font-medium transition-all ${
+                            className={`px-3.5 py-1 rounded-full text-[13px] border transition-colors inline-flex items-center gap-1.5 whitespace-nowrap ${
                                 scope === "all"
-                                    ? "bg-[#00a884] text-white shadow-xs"
-                                    : "bg-[#f0f2f5] text-[#54656f] hover:bg-[#e9edef]"
+                                    ? "bg-[#d9fdd3] text-[#008069] border-[#b7e4c7] font-semibold"
+                                    : "bg-white text-[#54656f] border-[#d1d7db] hover:bg-[#f5f6f6] font-medium"
                             }`}
                         >
-                            All <span className="opacity-90 font-bold ml-1">{counts.all}</span>
+                            <span>All</span>
+                            <span className={`text-[12px] ${scope === "all" ? "text-[#008069] font-semibold" : "text-[#667781]"}`}>
+                                {counts.all}
+                            </span>
                         </button>
 
-                        {/* Assigned to me */}
                         <button
+                            type="button"
                             onClick={() => setScope("mine")}
-                            className={`px-3 py-1 rounded-full text-xs font-medium transition-all flex items-center gap-1 ${
+                            className={`px-3.5 py-1 rounded-full text-[13px] border transition-colors inline-flex items-center gap-1.5 whitespace-nowrap ${
                                 scope === "mine"
-                                    ? "bg-[#2563EB] text-white shadow-xs"
-                                    : "bg-[#f0f2f5] text-[#54656f] hover:bg-[#e9edef]"
+                                    ? "bg-[#d9fdd3] text-[#008069] border-[#b7e4c7] font-semibold"
+                                    : "bg-white text-[#54656f] border-[#d1d7db] hover:bg-[#f5f6f6] font-medium"
                             }`}
                         >
-                            <span>@ Assigned to me</span>
-                            <span className="opacity-90 font-bold ml-0.5">{counts.mine}</span>
+                            <span>Assigned to me</span>
+                            <span className={`text-[12px] ${scope === "mine" ? "text-[#008069] font-semibold" : "text-[#667781]"}`}>
+                                {counts.mine}
+                            </span>
                         </button>
 
-                        {/* Unassigned */}
                         <button
+                            type="button"
                             onClick={() => setScope("unassigned")}
-                            className={`px-3 py-1 rounded-full text-xs font-medium transition-all ${
+                            className={`px-3.5 py-1 rounded-full text-[13px] border transition-colors inline-flex items-center gap-1.5 whitespace-nowrap ${
                                 scope === "unassigned"
-                                    ? "bg-[#EA580C] text-white shadow-xs"
-                                    : "bg-[#f0f2f5] text-[#54656f] hover:bg-[#e9edef]"
+                                    ? "bg-[#d9fdd3] text-[#008069] border-[#b7e4c7] font-semibold"
+                                    : "bg-white text-[#54656f] border-[#d1d7db] hover:bg-[#f5f6f6] font-medium"
                             }`}
                         >
-                            Unassigned <span className="opacity-90 font-bold ml-1">{counts.unassigned}</span>
+                            <span>Unassigned</span>
+                            <span className={`text-[12px] ${scope === "unassigned" ? "text-[#008069] font-semibold" : "text-[#667781]"}`}>
+                                {counts.unassigned}
+                            </span>
                         </button>
                     </div>
 
@@ -1796,9 +1793,9 @@ export const WhatsappInbox: React.FC<WhatsappInboxProps> = ({
                 RIGHT PANEL: AUTHENTIC WHATSAPP DESKTOP CHAT STREAM & REPLY
             ══════════════════════════════════════════════════════════════════ */}
             {activeConversation ? (
-                <div className="flex-1 min-w-0 flex flex-col bg-[#efeae2] relative overflow-hidden">
+                <div className="w-full h-full min-h-0 min-w-0 flex flex-col bg-[#efeae2] relative overflow-hidden">
                     {/* 1. Active Chat Header (WhatsApp Web Style + Organization Buttons) */}
-                    <div className="min-h-[64px] px-4 py-2 bg-[#f0f2f5] border-b border-[#e9edef] flex items-center justify-between gap-3 z-10 min-w-0">
+                    <div className="min-h-[64px] px-4 py-2 bg-[#ffffff] border-b border-[#e9edef] flex items-center justify-between gap-3 z-10 min-w-0">
                         {/* Contact Info */}
                         <div className="flex items-center gap-3 min-w-0">
                             <Avatar
@@ -1931,13 +1928,13 @@ export const WhatsappInbox: React.FC<WhatsappInboxProps> = ({
 
                     {/* 2. Chat Bubble Stream (WhatsApp Desktop Chat Wallpaper & Bubbles) */}
                     <div
-                        className="flex-1 min-w-0 p-5 overflow-y-auto overflow-x-hidden space-y-3"
+                        className="flex-1 min-w-0 min-h-0 p-5 overflow-y-auto overflow-x-hidden space-y-3"
                         style={{
                             backgroundColor: "#efeae2",
-                            backgroundImage: `linear-gradient(rgba(239, 234, 226, 0.25), rgba(239, 234, 226, 0.25)), url('${WHATSAPP_CHAT_BG_URL}'), radial-gradient(#d1d7db 1px, transparent 1px), radial-gradient(#d1d7db 1px, #efeae2 1px)`,
-                            backgroundSize: `cover, cover, 40px 40px, 40px 40px`,
-                            backgroundPosition: `center, center, 0 0, 20px 20px`,
-                            backgroundRepeat: `no-repeat, no-repeat, repeat, repeat`,
+                            backgroundImage: `url('${WHATSAPP_CHAT_BG_URL}')`,
+                            backgroundSize: "cover",
+                            backgroundPosition: "center",
+                            backgroundRepeat: "no-repeat",
                         }}
                     >
                         {/* Centered Date Separator Pill */}
@@ -1977,7 +1974,7 @@ export const WhatsappInbox: React.FC<WhatsappInboxProps> = ({
                                                 borderRadius: isOutbound ? "12px 12px 2px 12px" : "12px 12px 12px 2px",
                                                 boxShadow: "0 1px 0.5px rgba(11,20,26,0.13)",
                                             }}
-                                            className="max-w-[75%] min-w-0 overflow-hidden px-3.5 py-2 text-sm relative"
+                                            className="max-w-[min(75%,620px)] w-fit min-w-0 overflow-hidden px-3.5 py-2 text-sm relative"
                                         >
                                             {/* Media Attachment Rendering */}
                                             {m.mediaUrl && (
@@ -2002,11 +1999,11 @@ export const WhatsappInbox: React.FC<WhatsappInboxProps> = ({
                                                             href={m.mediaUrl}
                                                             target="_blank"
                                                             rel="noopener noreferrer"
-                                                            className="flex items-center gap-2.5 p-2.5 bg-black/5 hover:bg-black/10 rounded-lg text-[#111b21] transition-colors no-underline max-w-full min-w-0 overflow-hidden"
+                                                            className="flex items-center gap-2.5 p-2.5 bg-black/5 hover:bg-black/10 rounded-lg text-[#111b21] transition-colors no-underline w-full max-w-full min-w-0 overflow-hidden"
                                                         >
                                                             <FaFileDownload className="text-xl text-[#00a884] flex-shrink-0" />
                                                             <div className="min-w-0 flex-1 overflow-hidden">
-                                                                <div className="text-xs font-semibold truncate text-[#111b21]">
+                                                                <div className="text-xs font-semibold truncate max-w-full text-[#111b21]">
                                                                     {getAttachmentDisplayLabel(m.content, m.messageType)}
                                                                 </div>
                                                                 <div className="text-[10px] text-[#667781] uppercase font-mono">
@@ -2094,7 +2091,7 @@ export const WhatsappInbox: React.FC<WhatsappInboxProps> = ({
                     )}
 
                     {/* 4. WhatsApp Desktop Bottom Input Bar & Media Attachment */}
-                    <div className="p-3 bg-[#f0f2f5] border-t border-[#e9edef] flex flex-col gap-2 z-10">
+                    <div className="p-3 bg-[#ffffff] border-t border-[#e9edef] flex flex-col gap-2 z-10">
                         {/* Hidden File Input */}
                         <input
                             type="file"
@@ -2238,7 +2235,7 @@ export const WhatsappInbox: React.FC<WhatsappInboxProps> = ({
                 </div>
             ) : (
                 /* Empty Selection Placeholder */
-                <div className="flex-1 flex items-center justify-center bg-[#f0f2f5] p-12 text-center text-[#667781]">
+                <div className="w-full h-full min-h-0 min-w-0 flex items-center justify-center bg-[#ffffff] p-12 text-center text-[#667781] overflow-hidden">
                     <div className="max-w-sm">
                         <div className="w-20 h-20 rounded-full bg-[#dfe5e7] mx-auto flex items-center justify-center text-4xl text-[#00a884] mb-4 shadow-xs">
                             <MdWhatsapp />

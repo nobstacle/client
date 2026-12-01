@@ -422,12 +422,36 @@ const ClientSidebar = ({ user, sessionStatus }: ClientSidebarProps) => {
         return featureFlags[featureKey];
     };
 
+    const isWhatsappLightTheme = Boolean(pathname?.startsWith('/dashboard/whatsapp'));
+
     const renderMenuItem = (item: MenuItem) => {
         if (item.roles && !hasAccess(item.roles)) return null;
         if (item.condition !== undefined && !item.condition) return null;
 
         const isActive = item.href === pathname;
         const isDisabled = !isFeatureEnabled(item.featureKey);
+
+        const resolvedTextColor = isWhatsappLightTheme
+            ? isDisabled
+                ? 'rgba(17,27,33,0.35)'
+                : isActive
+                    ? '#008069'
+                    : '#111b21'
+            : isDisabled
+                ? 'rgba(255,255,255,0.45)'
+                : (item.textColor || '#fff');
+
+        const resolvedIconColor = isWhatsappLightTheme
+            ? isDisabled
+                ? 'rgba(17,27,33,0.35)'
+                : isActive
+                    ? '#00a884'
+                    : (item.iconColor && item.iconColor !== 'white' && item.iconColor !== '#fff' && item.iconColor !== '#ffffff'
+                        ? item.iconColor
+                        : '#54656f')
+            : isDisabled
+                ? 'rgba(255,255,255,0.45)'
+                : (item.iconColor || 'white');
 
         return (
             <li key={item.title} className="w-full">
@@ -444,15 +468,21 @@ const ClientSidebar = ({ user, sessionStatus }: ClientSidebarProps) => {
                             : 'cursor-pointer'
                         }
                         ${!isDisabled && isActive
-                            ? 'bg-white/10 border-l-4 border-white'
-                            : !isDisabled ? 'hover:bg-white/5 border-l-4 border-transparent' : 'border-l-4 border-transparent'
+                            ? isWhatsappLightTheme
+                                ? 'bg-[#d9fdd3] border-l-4 border-[#00a884] font-semibold'
+                                : 'bg-white/10 border-l-4 border-white'
+                            : !isDisabled
+                                ? isWhatsappLightTheme
+                                    ? 'hover:bg-[#f5f6f6] border-l-4 border-transparent'
+                                    : 'hover:bg-white/5 border-l-4 border-transparent'
+                                : 'border-l-4 border-transparent'
                         }
                         ${isCompactDesktop ? 'text-xs' : 'text-sm'} font-normal flex-1
                     `}
-                    style={{ color: isDisabled ? 'rgba(255,255,255,0.45)' : (item.textColor || '#fff') }}
+                    style={{ color: resolvedTextColor }}
                 >
                     {item.icon && (
-                        <span style={{ color: isDisabled ? 'rgba(255,255,255,0.45)' : (item.iconColor || 'white') }}>
+                        <span style={{ color: resolvedIconColor }}>
                             {item.icon}
                         </span>
                     )}
@@ -497,8 +527,16 @@ const ClientSidebar = ({ user, sessionStatus }: ClientSidebarProps) => {
                             : ''
                         }
                     ${!isDisabled && isActive
-                            ? 'bg-white/10 text-white border-l-4 border-white'
-                            : !isDisabled ? 'text-white/80 hover:bg-white/5 hover:text-white border-l-4 border-transparent' : 'text-white/80 border-l-4 border-transparent'
+                            ? isWhatsappLightTheme
+                                ? 'bg-[#d9fdd3] text-[#008069] border-l-4 border-[#00a884] font-semibold'
+                                : 'bg-white/10 text-white border-l-4 border-white'
+                            : !isDisabled
+                                ? isWhatsappLightTheme
+                                    ? 'text-[#54656f] hover:bg-[#f5f6f6] hover:text-[#111b21] border-l-4 border-transparent'
+                                    : 'text-white/80 hover:bg-white/5 hover:text-white border-l-4 border-transparent'
+                                : isWhatsappLightTheme
+                                    ? 'text-[#54656f] border-l-4 border-transparent'
+                                    : 'text-white/80 border-l-4 border-transparent'
                         }
                     ${isCompactDesktop ? 'text-xs' : 'text-sm'} font-normal flex-1
                     `}
@@ -530,8 +568,16 @@ const ClientSidebar = ({ user, sessionStatus }: ClientSidebarProps) => {
                             : 'cursor-pointer'
                         }
                         ${!isDisabled && isActive
-                            ? 'bg-white/10 text-white border-l-4 border-white'
-                            : !isDisabled ? 'text-white/80 hover:bg-white/5 hover:text-white border-l-4 border-transparent' : 'text-white/80 border-l-4 border-transparent'
+                            ? isWhatsappLightTheme
+                                ? 'bg-[#d9fdd3] text-[#008069] border-l-4 border-[#00a884] font-semibold'
+                                : 'bg-white/10 text-white border-l-4 border-white'
+                            : !isDisabled
+                                ? isWhatsappLightTheme
+                                    ? 'text-[#54656f] hover:bg-[#f5f6f6] hover:text-[#111b21] border-l-4 border-transparent'
+                                    : 'text-white/80 hover:bg-white/5 hover:text-white border-l-4 border-transparent'
+                                : isWhatsappLightTheme
+                                    ? 'text-[#54656f] border-l-4 border-transparent'
+                                    : 'text-white/80 border-l-4 border-transparent'
                         }
                         ${isCompactDesktop ? 'text-xs' : 'text-sm'} font-normal flex-1
                     `}
@@ -568,8 +614,16 @@ const ClientSidebar = ({ user, sessionStatus }: ClientSidebarProps) => {
                             : ''
                         }
                         ${!isDisabled && isActive
-                            ? 'bg-white/10 text-white border-l-4 border-white'
-                            : !isDisabled ? 'text-white/80 hover:bg-white/5 hover:text-white border-l-4 border-transparent' : 'text-white/80 border-l-4 border-transparent'
+                            ? isWhatsappLightTheme
+                                ? 'bg-[#d9fdd3] text-[#008069] border-l-4 border-[#00a884] font-semibold'
+                                : 'bg-white/10 text-white border-l-4 border-white'
+                            : !isDisabled
+                                ? isWhatsappLightTheme
+                                    ? 'text-[#54656f] hover:bg-[#f5f6f6] hover:text-[#111b21] border-l-4 border-transparent'
+                                    : 'text-white/80 hover:bg-white/5 hover:text-white border-l-4 border-transparent'
+                                : isWhatsappLightTheme
+                                    ? 'text-[#54656f] border-l-4 border-transparent'
+                                    : 'text-white/80 border-l-4 border-transparent'
                         }
                         ${isCompactDesktop ? 'text-xs' : 'text-sm'} font-normal flex-1
                     `}
@@ -590,7 +644,11 @@ const ClientSidebar = ({ user, sessionStatus }: ClientSidebarProps) => {
         <>
             <button
                 onClick={toggleSidebar}
-                className="fixed top-4 left-4 z-50 p-2 bg-primary text-white rounded-md md:hidden customHamburger"
+                className={`fixed top-4 left-4 z-50 p-2 rounded-md md:hidden customHamburger ${
+                    isWhatsappLightTheme
+                        ? 'bg-[#ffffff] text-[#111b21] border border-[#e9edef] shadow-xs'
+                        : 'bg-primary text-white'
+                }`}
                 aria-label="Toggle sidebar"
             >
                 <svg
@@ -627,7 +685,7 @@ const ClientSidebar = ({ user, sessionStatus }: ClientSidebarProps) => {
             <div
                 id="child2"
                 className={`
-        flex flex-col bg-primary customSidebar transition-transform duration-300 ease-in-out z-40
+        flex flex-col ${isWhatsappLightTheme ? 'bg-[#ffffff] border-r border-[#e9edef]' : 'bg-primary'} customSidebar transition-transform duration-300 ease-in-out z-40
         ${isMobile
                         ? `fixed left-0 top-0 h-full w-64 ${isOpen ? 'translate-x-0' : '-translate-x-full'}`
                         : `relative h-full ${isCompactDesktop ? 'w-[clamp(190px,15vw,230px)]' : 'w-[clamp(210px,17vw,260px)]'}`
@@ -639,7 +697,7 @@ const ClientSidebar = ({ user, sessionStatus }: ClientSidebarProps) => {
                         {!hasUserSession ? (
                             <ul className="w-full py-3 px-4 space-y-3" aria-label="Loading navigation">
                                 {Array.from({ length: sessionStatus === "loading" ? 7 : 4 }).map((_, idx) => (
-                                    <li key={idx} className="h-9 rounded bg-white/10 animate-pulse" />
+                                    <li key={idx} className={`h-9 rounded animate-pulse ${isWhatsappLightTheme ? 'bg-gray-200' : 'bg-white/10'}`} />
                                 ))}
                             </ul>
                         ) : (
@@ -653,12 +711,15 @@ const ClientSidebar = ({ user, sessionStatus }: ClientSidebarProps) => {
                                         className={`
                                             flex items-center justify-between gap-3 px-6 py-3 cursor-pointer
                                             ${isCompactDesktop ? 'px-4 py-2.5 gap-2.5' : ''}
-                                            transition-colors duration-200
-                                            text-white/90 hover:bg-white/5 hover:text-white border-l-4 border-transparent
+                                            transition-colors duration-200 border-l-4 border-transparent
+                                            ${isWhatsappLightTheme
+                                                ? 'text-[#111b21] hover:bg-[#f5f6f6]'
+                                                : 'text-white/90 hover:bg-white/5 hover:text-white'
+                                            }
                                         `}
                                     >
                                         <div className={`flex items-center gap-3 flex-1 ${isCompactDesktop ? 'gap-2' : ''}`}>
-                                            <IoDesktop size={isCompactDesktop ? 16 : 18} />
+                                            <IoDesktop size={isCompactDesktop ? 16 : 18} className={isWhatsappLightTheme ? 'text-[#54656f]' : ''} />
                                             <span className={`${isCompactDesktop ? 'text-xs' : 'text-sm'} font-normal`}>Display</span>
                                         </div>
                                         <svg
@@ -681,7 +742,7 @@ const ClientSidebar = ({ user, sessionStatus }: ClientSidebarProps) => {
                                             ${displayExpanded ? 'max-h-[500px] opacity-100' : 'max-h-0 opacity-0'}
                                         `}
                                     >
-                                        <ul className="bg-primary-dark/30">
+                                        <ul className={isWhatsappLightTheme ? 'bg-[#f8fafc]' : 'bg-primary-dark/30'}>
                                             {displayItems.map(item => renderDisplayItem(item))}
                                         </ul>
                                     </div>
@@ -702,12 +763,15 @@ const ClientSidebar = ({ user, sessionStatus }: ClientSidebarProps) => {
                                             className={`
                                                 flex items-center justify-between gap-3 px-6 py-3 cursor-pointer
                                                 ${isCompactDesktop ? 'px-4 py-2.5 gap-2.5' : ''}
-                                                transition-colors duration-200
-                                                text-white/90 hover:bg-white/5 hover:text-white border-l-4 border-transparent
+                                                transition-colors duration-200 border-l-4 border-transparent
+                                                ${isWhatsappLightTheme
+                                                    ? 'text-[#111b21] hover:bg-[#f5f6f6]'
+                                                    : 'text-white/90 hover:bg-white/5 hover:text-white'
+                                                }
                                             `}
                                         >
                                             <div className={`flex items-center gap-3 flex-1 ${isCompactDesktop ? 'gap-2' : ''}`}>
-                                                <IoPeople size={isCompactDesktop ? 16 : 18} />
+                                                <IoPeople size={isCompactDesktop ? 16 : 18} className={isWhatsappLightTheme ? 'text-[#54656f]' : ''} />
                                                 <span className={`${isCompactDesktop ? 'text-xs' : 'text-sm'} font-normal`}>Team</span>
                                             </div>
                                             <svg
@@ -730,7 +794,7 @@ const ClientSidebar = ({ user, sessionStatus }: ClientSidebarProps) => {
                                                 ${teamExpanded ? 'max-h-96 opacity-100' : 'max-h-0 opacity-0'}
                                             `}
                                         >
-                                            <ul className="bg-primary-dark/30">
+                                            <ul className={isWhatsappLightTheme ? 'bg-[#f8fafc]' : 'bg-primary-dark/30'}>
                                                 {teamItems.map(item => renderTeamItem(item))}
                                             </ul>
                                         </div>
@@ -745,12 +809,15 @@ const ClientSidebar = ({ user, sessionStatus }: ClientSidebarProps) => {
                                             className={`
                                                 flex items-center justify-between px-6 py-3 cursor-pointer
                                                 ${isCompactDesktop ? 'px-4 py-2.5' : ''}
-                                                transition-colors duration-200
-                                                text-white/90 hover:bg-white/5 hover:text-white border-l-4 border-transparent
+                                                transition-colors duration-200 border-l-4 border-transparent
+                                                ${isWhatsappLightTheme
+                                                    ? 'text-[#111b21] hover:bg-[#f5f6f6]'
+                                                    : 'text-white/90 hover:bg-white/5 hover:text-white'
+                                                }
                                             `}
                                         >
                                             <div className={`flex items-center gap-3 flex-1 ${isCompactDesktop ? 'gap-2' : ''}`}>
-                                                <IoSettings size={isCompactDesktop ? 16 : 18} />
+                                                <IoSettings size={isCompactDesktop ? 16 : 18} className={isWhatsappLightTheme ? 'text-[#54656f]' : ''} />
                                                 <span className={`${isCompactDesktop ? 'text-xs' : 'text-sm'} font-normal`}>Settings</span>
                                             </div>
                                             <svg
@@ -773,7 +840,7 @@ const ClientSidebar = ({ user, sessionStatus }: ClientSidebarProps) => {
                                                 ${settingsExpanded ? 'max-h-96 opacity-100' : 'max-h-0 opacity-0'}
                                             `}
                                         >
-                                            <ul className="bg-primary-dark/30">
+                                            <ul className={isWhatsappLightTheme ? 'bg-[#f8fafc]' : 'bg-primary-dark/30'}>
                                                 {settingsItems.map(item => renderSettingsItem(item))}
                                             </ul>
                                         </div>

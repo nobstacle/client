@@ -2,6 +2,7 @@
 import React, { useEffect, useRef } from "react";
 
 import dynamic from "next/dynamic";
+import { usePathname } from "next/navigation";
 import { Session } from "next-auth";
 import { signOut, useSession } from "next-auth/react";
 import ClientSidebar from "./Sidebar";
@@ -16,18 +17,28 @@ import {
 // block the initial JS bundle for any dashboard route and is fetched in
 // parallel with the route chunk instead of sequentially before it.
 // The fallback is an empty div with the same height so the layout doesn't jump.
-const ClientHeader = dynamic(() => import("./ClientHeader"), {
-  ssr: false,
-  loading: () => (
+function ClientHeaderLoadingFallback() {
+  const pathname = usePathname();
+  const isWhatsappLight = Boolean(pathname?.startsWith("/dashboard/whatsapp"));
+  return (
     <div
       style={{ height: 56, minHeight: 56 }}
-      className="w-full bg-[#3b5998] flex-shrink-0"
+      className={`w-full flex-shrink-0 ${
+        isWhatsappLight ? "bg-[#ffffff] border-b border-[#e9edef]" : "bg-[#3b5998]"
+      }`}
     />
-  ),
+  );
+}
+
+const ClientHeader = dynamic(() => import("./ClientHeader"), {
+  ssr: false,
+  loading: () => <ClientHeaderLoadingFallback />,
 });
 
 function DashboardContentArea({ children }: { children: React.ReactNode }) {
   const { isNavigating } = useDashboardNavigation();
+  const pathname = usePathname();
+  const isWhatsappLight = Boolean(pathname?.startsWith("/dashboard/whatsapp"));
 
   return (
     <div
@@ -38,7 +49,9 @@ function DashboardContentArea({ children }: { children: React.ReactNode }) {
           was blocking content view for the entire navigation duration */}
       {isNavigating ? (
         <div
-          className="absolute top-0 left-0 right-0 z-20 h-[3px] bg-[#3b5998] origin-left"
+          className={`absolute top-0 left-0 right-0 z-20 h-[3px] origin-left ${
+            isWhatsappLight ? "bg-[#00a884]" : "bg-[#3b5998]"
+          }`}
           style={{
             animation: "navProgress 1.5s ease-in-out infinite",
           }}

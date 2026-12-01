@@ -32,7 +32,7 @@ type LiveTranslationRecorderProps = {
 const SPEECH_RMS_THRESHOLD = 0.022; // RMS amplitude threshold for active voice
 const SPEECH_MIN_ACTIVE_MS = 200; // Minimum voiced duration to count as real speech
 const SILENCE_TIMEOUT_MS = 5000; // Auto-stop recording if user stops speaking for 5s (or stays silent for 5s)
-const EMBEDDED_MAX_RECORDING_MS = 15000; // Safety auto-stop cap in embedded WebViews (e.g. Neorcha)
+const EMBEDDED_MAX_RECORDING_MS = 20000; // Safety auto-stop cap in embedded WebViews (e.g. Neorcha)
 
 const LiveTranslationRecorder: React.FC<LiveTranslationRecorderProps> = ({
   mode = "header",
@@ -45,6 +45,7 @@ const LiveTranslationRecorder: React.FC<LiveTranslationRecorderProps> = ({
   const [inFlightCount, setInFlightCount] = useState(0);
 
   const recordingRef = useRef(false);
+  const startingRef = useRef(false);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const mimeTypeRef = useRef<string>("");
@@ -400,6 +401,9 @@ const LiveTranslationRecorder: React.FC<LiveTranslationRecorderProps> = ({
   };
 
   const startRecording = async () => {
+    if (recordingRef.current || startingRef.current) return;
+    startingRef.current = true;
+
     try {
       if (!isInitialized) {
         antMessage.error(
@@ -408,11 +412,9 @@ const LiveTranslationRecorder: React.FC<LiveTranslationRecorderProps> = ({
         return;
       }
 
-      if (recordingRef.current) return;
-
-      // Stop any active TTS and suspend playback AudioContext BEFORE requesting the mic
+      // Stop any active TTS and cleanly release playback AudioContext BEFORE requesting the mic
       // so embedded WebViews (like Neorcha) never experience a playback/capture AVAudioSession conflict.
-      translatedAudioPlayer.prepareForMicCapture();
+      await translatedAudioPlayer.prepareForMicCapture();
 
       const embedded = isEmbeddedWebView();
       let stream = await acquireMicrophoneStream();
@@ -421,51 +423,50 @@ const LiveTranslationRecorder: React.FC<LiveTranslationRecorderProps> = ({
       const chosenMime = supportedMimeTypes[0] || "";
       mimeTypeRef.current = chosenMime;
 
-      let recorder: MediaRecorder;
-      try {
-        recorder = createSafeMediaRecorder(stream, chosenMime);
-      } catch {
-        // Cached stream may have become stale on iOS; re-acquire a fresh stream once
-        stream = await acquireMicrophoneStream({ forceFresh: true });
-        recorder = createSafeMediaRecorder(stream, chosenMime);
-      }
+      const initAndStartRecorder = (targetStream: MediaStream): MediaRecorder => {
+        const rec = createSafeMediaRecorder(targetStream, chosenMime);
+        const chunks: Blob[] = [];
 
-      streamRef.current = stream;
-      const chunks: Blob[] = [];
+        rec.ondataavailable = (event) => {
+          if (event.data && event.data.size > 0) {
+            chunks.push(event.data);
+          }
+        };
 
-      recorder.ondataavailable = (event) => {
-        if (event.data && event.data.size > 0) {
-          chunks.push(event.data);
-        }
-      };
+        rec.onstop = () => {
+          const actualMimeType = rec.mimeType || chosenMime || "audio/webm";
+          const audioBlob = new Blob(chunks, { type: actualMimeType });
 
-      recorder.onstop = () => {
-        const actualMimeType = recorder.mimeType || chosenMime || "audio/webm";
-        const audioBlob = new Blob(chunks, { type: actualMimeType });
+          // Release/mute stream ONLY after MediaRecorder has finalized its output buffer
+          releaseActiveStream(embedded);
 
-        // Release/mute stream ONLY after MediaRecorder has finalized its output buffer
-        releaseActiveStream(embedded);
+          // Unlock audio playback on non-iOS desktop browsers after capture finishes;
+          // on iOS/iPadOS & embedded WebViews, avoid immediate silent playback bounce so
+          // AVAudioSession stays stable and standalone iPad mic tracks stay live without re-prompting.
+          if (!embedded && !isIOSOrIPadOS()) {
+            try {
+              translatedAudioPlayer.unlockAudio();
+            } catch {}
+          }
 
-        // Unlock audio playback on standard browsers after capture finishes;
-        // in embedded WebViews, avoid immediate silent playback bounce so AVAudioSession stays stable.
-        if (!embedded) {
-          try {
-            translatedAudioPlayer.unlockAudio();
-          } catch {}
-        }
+          if (
+            shouldSendAudioRef.current &&
+            (hasSpeechRef.current || audioBlob.size > 800)
+          ) {
+            // Always invoke via ref so mid-chat language changes take effect immediately
+            void sendAudioForLiveTranslationRef.current(audioBlob);
+          }
+        };
 
-        if (
-          shouldSendAudioRef.current &&
-          (hasSpeechRef.current || audioBlob.size > 800)
-        ) {
-          // Always invoke via ref so mid-chat language changes take effect immediately
-          void sendAudioForLiveTranslationRef.current(audioBlob);
-        }
-      };
+        rec.onerror = (event: any) => {
+          console.error("[LiveTranslationMic] MediaRecorder error:", event?.error);
+          stopRecording(false, "mic_error");
+        };
 
-      recorder.onerror = (event: any) => {
-        console.error("[LiveTranslationMic] MediaRecorder error:", event?.error);
-        stopRecording(false, "mic_error");
+        // Start without a short timeslice: avoids WebKit/WKWebView MP4 muxer instability
+        // and produces a single clean audio container when recorder.stop() is called.
+        rec.start();
+        return rec;
       };
 
       const now = performance.now();
@@ -475,17 +476,24 @@ const LiveTranslationRecorder: React.FC<LiveTranslationRecorderProps> = ({
       hasSpeechRef.current = false;
       shouldSendAudioRef.current = true;
 
+      let recorder: MediaRecorder;
+      try {
+        recorder = initAndStartRecorder(stream);
+      } catch {
+        // Cached stream may have become stale on iOS; re-acquire a fresh stream once
+        stream = await acquireMicrophoneStream({ forceFresh: true });
+        recorder = initAndStartRecorder(stream);
+      }
+
+      streamRef.current = stream;
       recordingRef.current = true;
       setRecording(true);
       mediaRecorderRef.current = recorder;
 
-      // Start without a short timeslice: avoids WebKit/WKWebView MP4 muxer instability
-      // and produces a single clean audio container when recorder.stop() is called.
-      recorder.start();
-
       monitorAudioAndVad(stream);
     } catch (error: any) {
       console.error("[LiveTranslationMic] Error accessing microphone:", error);
+      translatedAudioPlayer.setMicCapturing(false);
       stopRecording(false, "mic_error");
 
       if (
@@ -503,6 +511,8 @@ const LiveTranslationRecorder: React.FC<LiveTranslationRecorderProps> = ({
       } else {
         antMessage.error("Microphone access failed. Please check settings.");
       }
+    } finally {
+      startingRef.current = false;
     }
   };
 

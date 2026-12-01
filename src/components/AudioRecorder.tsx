@@ -38,6 +38,7 @@ const AudioRecorder: React.FC<AudioRecorderProps> = ({
   const [canStop, setCanStop] = useState(false);
   const [countdown, setCountdown] = useState(0);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const startingRef = useRef(false);
   const streamRef = useRef<MediaStream | null>(null);
   const audioChunks = useRef<Blob[]>([]);
   const mediaSourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
@@ -212,6 +213,9 @@ const AudioRecorder: React.FC<AudioRecorderProps> = ({
   const sendAudioToBackendRef = useRef<(audioBlob: Blob) => Promise<void>>(async () => {});
 
   const startRecording = async () => {
+    if (recording || startingRef.current) return;
+    startingRef.current = true;
+
     try {
       if (!isInitialized) {
         antMessage.error(
@@ -220,14 +224,10 @@ const AudioRecorder: React.FC<AudioRecorderProps> = ({
         return;
       }
 
-      if (recording) {
-        return; // Already recording
-      }
-
       audioChunks.current = [];
       console.log("[Mic] Requesting microphone access...");
 
-      translatedAudioPlayer.prepareForMicCapture();
+      await translatedAudioPlayer.prepareForMicCapture();
       let stream = await acquireMicrophoneStream();
 
       const supportedMimeTypes = getSupportedMimeTypes();
@@ -236,60 +236,73 @@ const AudioRecorder: React.FC<AudioRecorderProps> = ({
       console.log("[Mic] Supported MIME types:", supportedMimeTypes);
       console.log("[Mic] Using MIME type:", mimeType);
 
+      const initAndStartRecorder = (targetStream: MediaStream): MediaRecorder => {
+        let rec: MediaRecorder;
+        try {
+          rec = new MediaRecorder(
+            targetStream,
+            mimeType ? { mimeType } : undefined,
+          );
+        } catch {
+          rec = new MediaRecorder(targetStream);
+        }
+
+        rec.ondataavailable = (event) => {
+          if (event.data && event.data.size > 0) {
+            audioChunks.current.push(event.data);
+          }
+        };
+
+        rec.onstop = async () => {
+          try {
+            const actualMimeType = rec.mimeType || mimeType || "audio/webm";
+            const audioBlob = new Blob(audioChunks.current, {
+              type: actualMimeType,
+            });
+            audioChunks.current = [];
+
+            cleanupStream();
+
+            if (audioBlob.size === 0) {
+              antMessage.warning("No audio recorded. Please try again.");
+              return;
+            }
+
+            console.log("[Mic] Audio recorded, size:", audioBlob.size, "MIME:", actualMimeType);
+            // Always invoke via ref so mid-chat language changes are reflected immediately
+            await sendAudioToBackendRef.current(audioBlob);
+          } catch (error) {
+            console.error("[Mic] Error in onstop:", error);
+            cleanupStream();
+          }
+        };
+
+        rec.onerror = (event) => {
+          console.error("[Mic] MediaRecorder error:", event.error);
+          antMessage.error(`Recording failed: ${event.error}`);
+          setRecording(false);
+          setCanStop(false);
+          cleanupStream();
+        };
+
+        rec.start();
+        return rec;
+      };
+
+      let recorder: MediaRecorder;
       try {
-        mediaRecorderRef.current = new MediaRecorder(
-          stream,
-          mimeType ? { mimeType } : undefined,
-        );
+        recorder = initAndStartRecorder(stream);
       } catch {
         stream = await acquireMicrophoneStream({ forceFresh: true });
-        mediaRecorderRef.current = new MediaRecorder(stream);
+        recorder = initAndStartRecorder(stream);
       }
 
+      mediaRecorderRef.current = recorder;
       streamRef.current = stream;
 
       // Start audio level monitoring (skipped inside embedded WebViews for stability)
       monitorAudioLevel(stream);
 
-      mediaRecorderRef.current.ondataavailable = (event) => {
-        if (event.data && event.data.size > 0) {
-          audioChunks.current.push(event.data);
-        }
-      };
-
-      mediaRecorderRef.current.onstop = async () => {
-        try {
-          const actualMimeType = mediaRecorderRef.current?.mimeType || mimeType || "audio/webm";
-          const audioBlob = new Blob(audioChunks.current, {
-            type: actualMimeType,
-          });
-          audioChunks.current = [];
-
-          cleanupStream();
-
-          if (audioBlob.size === 0) {
-            antMessage.warning("No audio recorded. Please try again.");
-            return;
-          }
-
-          console.log("[Mic] Audio recorded, size:", audioBlob.size, "MIME:", actualMimeType);
-          // Always invoke via ref so mid-chat language changes are reflected immediately
-          await sendAudioToBackendRef.current(audioBlob);
-        } catch (error) {
-          console.error("[Mic] Error in onstop:", error);
-          cleanupStream();
-        }
-      };
-
-      mediaRecorderRef.current.onerror = (event) => {
-        console.error("[Mic] MediaRecorder error:", event.error);
-        antMessage.error(`Recording failed: ${event.error}`);
-        setRecording(false);
-        setCanStop(false);
-        cleanupStream();
-      };
-
-      mediaRecorderRef.current.start();
       setRecording(true);
       setCanStop(true);
       recordingStartTimeRef.current = Date.now();
@@ -310,6 +323,8 @@ const AudioRecorder: React.FC<AudioRecorderProps> = ({
       } else {
         antMessage.error("Microphone access failed. Try a different browser.");
       }
+    } finally {
+      startingRef.current = false;
     }
   };
 

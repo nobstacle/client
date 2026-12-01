@@ -1,5 +1,7 @@
 "use client";
 
+import { isEmbeddedWebView } from "./microphoneManager";
+
 export interface PlayTranslatedAudioOptions {
   messageId?: string | number;
   audioUrl?: string;
@@ -75,8 +77,10 @@ class TranslatedAudioPlayer {
       // or while microphone capture is active — doing so in the same gesture causes an iOS
       // AVAudioSession Playback/PlayAndRecord conflict in embedded WebViews like Neorcha.
       if (this.micCapturing) return;
-      const target = event?.target as Element | null;
-      if (target && typeof target.closest === "function" && target.closest('[data-mic-button="true"]')) {
+      const rawTarget = event?.target as Node | null;
+      const targetEl =
+        rawTarget instanceof Element ? rawTarget : rawTarget?.parentElement ?? null;
+      if (targetEl && targetEl.closest('[data-mic-button="true"]')) {
         return;
       }
 
@@ -101,21 +105,69 @@ class TranslatedAudioPlayer {
     this.micCapturing = active;
   }
 
-  prepareForMicCapture() {
+  async prepareForMicCapture(): Promise<void> {
     this.micCapturing = true;
+    const embedded = isEmbeddedWebView();
     try {
       this.stopAll();
     } catch {}
-    if (this.audioCtx && this.audioCtx.state === "running") {
+
+    // Release HTMLAudioElement playback completely so iOS AVAudioSession is idle
+    if (this.sharedAudio) {
       try {
-        this.audioCtx.suspend().catch(() => {});
+        this.sharedAudio.pause();
+        this.sharedAudio.currentTime = 0;
+        if (embedded && this.sharedAudio.src) {
+          this.sharedAudio.removeAttribute("src");
+          this.sharedAudio.load();
+        }
       } catch {}
+    }
+
+    if (this.audioCtx && this.audioCtx.state !== "closed") {
+      try {
+        if (embedded) {
+          // Fully close playback AudioContext in embedded WebViews so zero WebAudio
+          // graph stays attached when WKWebView switches AVAudioSession to PlayAndRecord.
+          const ctxToClose = this.audioCtx;
+          this.audioCtx = null;
+          await Promise.race([
+            ctxToClose.close(),
+            new Promise((resolve) => setTimeout(resolve, 150)),
+          ]).catch(() => {});
+        } else if (this.audioCtx.state === "running") {
+          await Promise.race([
+            this.audioCtx.suspend(),
+            new Promise((resolve) => setTimeout(resolve, 150)),
+          ]).catch(() => {});
+        }
+      } catch {}
+    }
+
+    // Give iOS WKWebView a brief moment to settle AVAudioSession before getUserMedia()
+    if (embedded) {
+      await new Promise((resolve) => setTimeout(resolve, 60));
     }
   }
 
   unlockAudio() {
     if (typeof window === "undefined" || this.micCapturing) return;
     this.attachGlobalUnlockListeners();
+
+    const embedded = isEmbeddedWebView();
+
+    // In embedded WebViews (e.g. Neorcha WKWebView), NEVER proactively allocate a
+    // WebAudio AudioContext or play a silent WAV on random screen taps — doing so
+    // locks iOS AVAudioSession into Playback mode and triggers crashes when mic capture starts.
+    if (embedded) {
+      this.audioUnlocked = true;
+      return;
+    }
+
+    // No-op if already unlocked and AudioContext is healthy (prevents unnecessary AVAudioSession churn)
+    if (this.audioUnlocked && (!this.audioCtx || this.audioCtx.state === "running")) {
+      return;
+    }
 
     try {
       const ctx = this.getOrCreateAudioContext();
@@ -261,7 +313,9 @@ class TranslatedAudioPlayer {
     }
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       try {
-        window.speechSynthesis.cancel();
+        if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+          window.speechSynthesis.cancel();
+        }
       } catch {}
     }
     this.isPlaying = false;
@@ -327,6 +381,7 @@ class TranslatedAudioPlayer {
   }
 
   private async playViaWebAudio(audioUrl: string): Promise<boolean> {
+    if (isEmbeddedWebView()) return false;
     try {
       const ctx = this.getOrCreateAudioContext();
       if (!ctx) return false;

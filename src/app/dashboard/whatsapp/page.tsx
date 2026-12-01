@@ -3812,10 +3812,11 @@ export default function WhatsAppPage() {
                     ) : null
                 )}
 
-                <Card className="shadow-sm border-gray-200" bodyStyle={{ padding: 0 }}>
+                <Card className="shadow-sm border-gray-200 w-full max-w-full min-w-0 overflow-hidden" bodyStyle={{ padding: 0 }}>
                     <Tabs
                         activeKey={activeTab}
                         onChange={setActiveTab}
+                        className="w-full max-w-full min-w-0 [&_.ant-tabs-content-holder]:min-w-0 [&_.ant-tabs-content-holder]:overflow-hidden [&_.ant-tabs-tabpane]:min-w-0 [&_.ant-tabs-tabpane]:max-w-full"
                         tabBarStyle={{ padding: "0 16px", marginBottom: 0 }}
                         tabBarExtraContent={
                             <div className="pr-2 py-2 flex items-center gap-2 flex-wrap justify-end">

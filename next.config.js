@@ -107,6 +107,25 @@ const nextConfig = {
         ],
       },
       {
+        // Allow microphone/camera on /client when embedded inside Neorcha or other desk wrappers
+        source: "/client/:path*",
+        headers: [
+          {
+            key: "Permissions-Policy",
+            value: "camera=*, microphone=*, geolocation=*",
+          },
+        ],
+      },
+      {
+        source: "/client",
+        headers: [
+          {
+            key: "Permissions-Policy",
+            value: "camera=*, microphone=*, geolocation=*",
+          },
+        ],
+      },
+      {
         // Prevent clickjacking on admin routes while allowing /header-only (Chrome extension) and /client (Neorcha desk embedding)
         source: "/((?!header-only|client).*)",
         headers: [
