@@ -1,3 +1,4 @@
+import Link from 'next/link';
 import { FaLinkedin, FaFacebook, FaYoutube, FaInstagram } from 'react-icons/fa';
 
 export default function Footer() {
@@ -18,6 +19,7 @@ export default function Footer() {
           <div className="footer-col">
             <h4>Quick Links</h4>
             <ul>
+              <li><Link href="/whatsapp">WhatsApp</Link></li>
               <li><a href="/#features">Features</a></li>
               <li><a href="/blog">Blog</a></li>
               <li><a href="/#contact">Book a Demo</a></li>

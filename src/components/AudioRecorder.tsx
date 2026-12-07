@@ -304,6 +304,11 @@ const AudioRecorder: React.FC<AudioRecorderProps> = ({
         recorder = initAndStartRecorder(stream);
       } catch {
         releaseMicrophoneStream(stream, { hardStop: true });
+        await new Promise((resolve) => setTimeout(resolve, 120));
+        if (!mountedRef.current) {
+          translatedAudioPlayer.setMicCapturing(false);
+          return;
+        }
         stream = await acquireMicrophoneStream({ forceFresh: true, safeMode });
         if (!mountedRef.current) {
           releaseMicrophoneStream(stream, { hardStop: true });
@@ -476,8 +481,7 @@ const AudioRecorder: React.FC<AudioRecorderProps> = ({
 
   useEffect(() => {
     mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
+    const stopActiveOnHide = () => {
       const rec = mediaRecorderRef.current;
       mediaRecorderRef.current = null;
       if (rec && rec.state !== "inactive") {
@@ -488,7 +492,29 @@ const AudioRecorder: React.FC<AudioRecorderProps> = ({
           rec.stop();
         } catch {}
       }
+      setRecording(false);
+      setCanStop(false);
       cleanupStream(true);
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === "hidden" && mediaRecorderRef.current) {
+        stopActiveOnHide();
+      }
+    };
+    const handlePageHide = () => {
+      if (mediaRecorderRef.current || streamRef.current) {
+        stopActiveOnHide();
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibility);
+    window.addEventListener("pagehide", handlePageHide);
+
+    return () => {
+      mountedRef.current = false;
+      document.removeEventListener("visibilitychange", handleVisibility);
+      window.removeEventListener("pagehide", handlePageHide);
+      stopActiveOnHide();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

@@ -15,9 +15,9 @@ import { translatedAudioPlayer } from "../utils/audioPlayer";
 import {
   acquireMicrophoneStream,
   getSharedAnalyserAudioContext,
-  isEmbeddedWebView,
   isIOSOrIPadOS,
   releaseMicrophoneStream,
+  shouldCacheMicStream,
   shouldUseSafeAudioPipeline,
   suspendSharedAnalyserAudioContext,
 } from "../utils/microphoneManager";
@@ -191,6 +191,27 @@ const LiveTranslationRecorder: React.FC<LiveTranslationRecorderProps> = ({
 
   const sendAudioForLiveTranslationRef = useRef<(audioBlob: Blob) => Promise<void>>(async () => {});
 
+  const buildAudioUploadFile = (blob: Blob): Blob => {
+    try {
+      if (typeof File !== "undefined") {
+        const mime = (blob.type || "").toLowerCase();
+        const ext = mime.includes("mp4") || mime.includes("m4a")
+          ? "mp4"
+          : mime.includes("ogg")
+            ? "ogg"
+            : mime.includes("wav")
+              ? "wav"
+              : mime.includes("mpeg") || mime.includes("mp3")
+                ? "mp3"
+                : "webm";
+        return new File([blob], `live-translation.${ext}`, {
+          type: blob.type || (ext === "mp4" ? "audio/mp4" : "audio/webm"),
+        });
+      }
+    } catch {}
+    return blob;
+  };
+
   const sendAudioForLiveTranslation = async (audioBlob: Blob) => {
     const langCode = getActiveLangCode();
     const adminLangCode = companyData?.defaultLangCode || "en";
@@ -198,8 +219,9 @@ const LiveTranslationRecorder: React.FC<LiveTranslationRecorderProps> = ({
 
     setInFlightCount((c) => c + 1);
     try {
+      const uploadPayload = buildAudioUploadFile(audioBlob);
       const res = await uploadControllerUploadLiveTranslationFile(
-        { file: audioBlob, langCode },
+        { file: uploadPayload, langCode },
         { params: { mode, adminLangCode } },
       );
 
@@ -270,19 +292,20 @@ const LiveTranslationRecorder: React.FC<LiveTranslationRecorderProps> = ({
       mediaRecorderRef.current = null;
 
       if (recorder && recorder.state !== "inactive") {
+        const shouldHardStop = reason === "mic_error" || !shouldCacheMicStream();
         // Safety fallback in case a WebView never fires onstop
         stopFallbackTimerRef.current = setTimeout(() => {
-          releaseActiveStream(reason === "mic_error" || isEmbeddedWebView());
+          releaseActiveStream(shouldHardStop);
         }, 1500);
 
         try {
           recorder.stop();
         } catch (e) {
           console.warn("[LiveTranslationMic] Error stopping recorder:", e);
-          releaseActiveStream(reason === "mic_error" || isEmbeddedWebView());
+          releaseActiveStream(shouldHardStop);
         }
       } else {
-        releaseActiveStream(reason === "mic_error" || isEmbeddedWebView());
+        releaseActiveStream(reason === "mic_error" || !shouldCacheMicStream());
       }
     },
     [cleanupMonitoring, releaseActiveStream],
@@ -423,8 +446,8 @@ const LiveTranslationRecorder: React.FC<LiveTranslationRecorderProps> = ({
         return;
       }
 
-      const embedded = isEmbeddedWebView();
       const safeMode = shouldUseSafeAudioPipeline(mode);
+      const hardStopOnFinish = !shouldCacheMicStream();
 
       // Stop any active TTS synchronously BEFORE requesting the mic so user-gesture
       // activation is preserved and embedded WebViews (like Neorcha) never experience
@@ -460,7 +483,7 @@ const LiveTranslationRecorder: React.FC<LiveTranslationRecorderProps> = ({
           const audioBlob = new Blob(chunks, { type: actualMimeType });
 
           // Release/mute stream ONLY after MediaRecorder has finalized its output buffer
-          releaseActiveStream(embedded);
+          releaseActiveStream(hardStopOnFinish);
 
           // Unlock audio playback only on non-safe-mode desktop browsers after capture finishes;
           // on /client, iOS/iPadOS, and embedded WebViews, never trigger silent playback bounce
@@ -502,8 +525,14 @@ const LiveTranslationRecorder: React.FC<LiveTranslationRecorderProps> = ({
       try {
         recorder = initAndStartRecorder(stream);
       } catch {
-        // Always stop the failed stream before re-acquiring so two mic streams never overlap
+        // Always stop the failed stream and give WebKit/WebView a brief cooldown
+        // before re-acquiring so two AVAudioSession capture pipelines never collide.
         releaseMicrophoneStream(stream, { hardStop: true });
+        await new Promise((resolve) => setTimeout(resolve, 120));
+        if (!mountedRef.current) {
+          translatedAudioPlayer.setMicCapturing(false);
+          return;
+        }
         stream = await acquireMicrophoneStream({ forceFresh: true, safeMode });
         if (!mountedRef.current) {
           releaseMicrophoneStream(stream, { hardStop: true });
@@ -558,8 +587,24 @@ const LiveTranslationRecorder: React.FC<LiveTranslationRecorderProps> = ({
 
   useEffect(() => {
     mountedRef.current = true;
+    const handleVisibilityOrHide = () => {
+      if (document.visibilityState === "hidden" && recordingRef.current) {
+        stopRecording(false, "page_hidden");
+      }
+    };
+    const handlePageHide = () => {
+      if (recordingRef.current) {
+        stopRecording(false, "page_hidden");
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityOrHide);
+    window.addEventListener("pagehide", handlePageHide);
+
     return () => {
       mountedRef.current = false;
+      document.removeEventListener("visibilitychange", handleVisibilityOrHide);
+      window.removeEventListener("pagehide", handlePageHide);
       stopRecording(false, "unmount");
     };
   }, [stopRecording]);

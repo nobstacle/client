@@ -40,6 +40,12 @@ export async function middleware(req: NextRequest) {
     return NextResponse.next();
   }
 
+  // Exact case-sensitive redirect from legacy /Whatsapp to canonical /whatsapp
+  if (pathname === "/Whatsapp") {
+    url.pathname = "/whatsapp";
+    return NextResponse.redirect(url, 308);
+  }
+
   // Fully public pages that never use token data for redirects or role checks.
   const publicNoAuthPaths = new Set([
     "/privacy",
@@ -48,7 +54,7 @@ export async function middleware(req: NextRequest) {
     "/registeration",
     "/Upselling",
     "/Screens",
-    "/Whatsapp",
+    "/whatsapp",
     "/home",
     "/login",
     "/blog",
@@ -135,6 +141,7 @@ export async function middleware(req: NextRequest) {
     "/Upselling",
     "/Screens",
     "/Whatsapp",
+    "/whatsapp",
     "/blog",
   ];
   const isPublicPath = publicPaths.includes(pathname) || pathname.startsWith("/blog");

@@ -121,13 +121,15 @@ class TranslatedAudioPlayer {
       this.stopAll();
     } catch {}
 
-    // Pause HTMLAudioElement cleanly without triggering empty-src load() error events
+    // Pause HTMLAudioElement cleanly without triggering empty-src load() or InvalidStateError seek events
     if (this.sharedAudio) {
       try {
         if (!this.sharedAudio.paused) {
           this.sharedAudio.pause();
         }
-        this.sharedAudio.currentTime = 0;
+        if (this.sharedAudio.readyState > 0) {
+          this.sharedAudio.currentTime = 0;
+        }
       } catch {}
     }
 
@@ -304,7 +306,14 @@ class TranslatedAudioPlayer {
       } catch {}
       this.currentAudio = null;
     }
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+    // Never touch window.speechSynthesis in safe mode (/client, iOS/iPadOS, Neorcha WKWebView):
+    // merely reading speechSynthesis.speaking lazily initializes AVSpeechSynthesizer and
+    // contends with AVAudioSession right before microphone capture starts.
+    if (
+      !shouldUseSafeAudioPipeline() &&
+      typeof window !== "undefined" &&
+      "speechSynthesis" in window
+    ) {
       try {
         if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
           window.speechSynthesis.cancel();

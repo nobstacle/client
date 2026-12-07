@@ -313,6 +313,8 @@ export const WhatsappInbox: React.FC<WhatsappInboxProps> = ({
 
     const [loadingConversations, setLoadingConversations] = useState(false);
     const [loadingMessages, setLoadingMessages] = useState(false);
+    const [messagesError, setMessagesError] = useState<string | null>(null);
+    const activeMessagesRequestRef = useRef<number>(0);
     const [sendingReply, setSendingReply] = useState(false);
     const [replyText, setReplyText] = useState("");
 
@@ -557,11 +559,18 @@ export const WhatsappInbox: React.FC<WhatsappInboxProps> = ({
     const loadMessages = useCallback(
         async (conversationId: number, silent = false) => {
             if (!token || !apiUrl || !conversationId) return;
-            if (!silent) setLoadingMessages(true);
+            const requestId = ++activeMessagesRequestRef.current;
+            if (!silent) {
+                setLoadingMessages(true);
+                setMessagesError(null);
+            }
 
             try {
                 const res: any = await authFetch(`/whatsapp/inbox/conversations/${conversationId}/messages`);
-                setMessages(res?.messages || []);
+                // Ignore stale responses if the agent already switched to another conversation
+                if (requestId !== activeMessagesRequestRef.current) return;
+                setMessages(Array.isArray(res?.messages) ? res.messages : []);
+                setMessagesError(null);
                 setIsWindowOpen(Boolean(res?.isWindowOpen));
                 setWindowExpiresAt(res?.windowExpiresAt || null);
 
@@ -570,9 +579,16 @@ export const WhatsappInbox: React.FC<WhatsappInboxProps> = ({
                     prev.map((c) => (c.id === conversationId ? { ...c, unreadCount: 0 } : c))
                 );
             } catch (err: any) {
-                if (!silent) message.error(err?.message || "Failed to load messages");
+                if (requestId !== activeMessagesRequestRef.current) return;
+                const errMsg = err?.message || "Failed to load messages";
+                if (!silent) {
+                    setMessagesError(errMsg);
+                    message.error(errMsg);
+                }
             } finally {
-                if (!silent) setLoadingMessages(false);
+                if (!silent && requestId === activeMessagesRequestRef.current) {
+                    setLoadingMessages(false);
+                }
             }
         },
         [token, apiUrl, authFetch]
@@ -581,7 +597,9 @@ export const WhatsappInbox: React.FC<WhatsappInboxProps> = ({
     useEffect(() => {
         setReplyingToMessage(null);
         setHighlightedMessageId(null);
+        setMessagesError(null);
         if (activeConversationId) {
+            setMessages([]);
             loadMessages(activeConversationId);
         } else {
             setMessages([]);
@@ -2036,6 +2054,23 @@ export const WhatsappInbox: React.FC<WhatsappInboxProps> = ({
                             <div className="h-full flex items-center justify-center">
                                 <Spin tip="Loading chat history..." />
                             </div>
+                        ) : messagesError && messages.length === 0 ? (
+                            <div className="h-full flex items-center justify-center text-center text-[#667781]">
+                                <div className="bg-white/95 p-6 rounded-2xl shadow-xs border border-red-100 max-w-sm">
+                                    <ExclamationCircleOutlined className="text-3xl mb-2 text-red-500" />
+                                    <div className="text-sm font-semibold text-gray-800">Could not load previous messages</div>
+                                    <div className="text-xs text-[#667781] mt-1 mb-4">{messagesError}</div>
+                                    <Button
+                                        type="primary"
+                                        size="small"
+                                        icon={<SyncOutlined />}
+                                        style={{ backgroundColor: "#00a884", borderColor: "#00a884" }}
+                                        onClick={() => activeConversationId && loadMessages(activeConversationId)}
+                                    >
+                                        Retry
+                                    </Button>
+                                </div>
+                            </div>
                         ) : messages.length === 0 ? (
                             <div className="h-full flex items-center justify-center text-center text-[#667781]">
                                 <div className="bg-white/80 p-6 rounded-2xl shadow-xs">
@@ -2068,14 +2103,14 @@ export const WhatsappInbox: React.FC<WhatsappInboxProps> = ({
                                             isOutbound ? "justify-end" : "justify-start"
                                         } ${isHighlighted ? "bg-[#00a884]/15" : ""}`}
                                     >
-                                        {/* Hover Reply Button (left side for outbound messages) */}
+                                        {/* Hover/Touch Reply Button (left side for outbound messages) */}
                                         {isOutbound && canReply && (
                                             <Tooltip title="Reply with quote">
                                                 <button
                                                     type="button"
                                                     onClick={() => handleStartQuoteReply(m)}
                                                     aria-label="Reply to message"
-                                                    className="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity w-7 h-7 rounded-full bg-white/90 hover:bg-white text-[#54656f] hover:text-[#00a884] shadow-xs border border-black/5 flex items-center justify-center flex-shrink-0 cursor-pointer"
+                                                    className="opacity-70 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 focus:opacity-100 hover:opacity-100 transition-opacity w-7 h-7 rounded-full bg-white/90 hover:bg-white text-[#54656f] hover:text-[#00a884] shadow-xs border border-black/5 flex items-center justify-center flex-shrink-0 cursor-pointer"
                                                 >
                                                     <BsReply className="text-[15px]" />
                                                 </button>
@@ -2231,14 +2266,14 @@ export const WhatsappInbox: React.FC<WhatsappInboxProps> = ({
                                             </div>
                                         </div>
 
-                                        {/* Hover Reply Button (right side for inbound messages) */}
+                                        {/* Hover/Touch Reply Button (right side for inbound messages) */}
                                         {!isOutbound && canReply && (
                                             <Tooltip title="Reply with quote">
                                                 <button
                                                     type="button"
                                                     onClick={() => handleStartQuoteReply(m)}
                                                     aria-label="Reply to message"
-                                                    className="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity w-7 h-7 rounded-full bg-white/90 hover:bg-white text-[#54656f] hover:text-[#00a884] shadow-xs border border-black/5 flex items-center justify-center flex-shrink-0 cursor-pointer"
+                                                    className="opacity-70 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 focus:opacity-100 hover:opacity-100 transition-opacity w-7 h-7 rounded-full bg-white/90 hover:bg-white text-[#54656f] hover:text-[#00a884] shadow-xs border border-black/5 flex items-center justify-center flex-shrink-0 cursor-pointer"
                                                 >
                                                     <BsReply className="text-[15px]" />
                                                 </button>
@@ -3021,6 +3056,34 @@ export const WhatsappInbox: React.FC<WhatsappInboxProps> = ({
                     <p className="text-xs text-gray-500 m-0">
                         Outside the Meta 24-hour service window, WhatsApp requires pre-approved templates to initiate or continue conversations.
                     </p>
+
+                    {replyingToMessage && (
+                        <div
+                            style={{
+                                borderLeft: `3.5px solid ${
+                                    replyingToMessage.direction === "outbound" ? "#00a884" : "#53bdeb"
+                                }`,
+                            }}
+                            className="px-3 py-2 bg-[#f0f2f5] rounded-lg flex items-center justify-between gap-2 min-w-0"
+                        >
+                            <div className="min-w-0 flex-1 overflow-hidden">
+                                <div className="text-[11px] font-semibold text-[#008069] truncate">
+                                    Replying to {getQuoteSenderLabel(replyingToMessage)}
+                                </div>
+                                <div className="text-xs text-[#54656f] truncate">
+                                    {getQuoteSnippetText(replyingToMessage)}
+                                </div>
+                            </div>
+                            <Button
+                                type="text"
+                                size="small"
+                                shape="circle"
+                                aria-label="Remove quoted message"
+                                icon={<CloseCircleOutlined className="text-[#667781] hover:text-red-500" />}
+                                onClick={() => setReplyingToMessage(null)}
+                            />
+                        </div>
+                    )}
 
                     {loadingTemplates ? (
                         <div className="p-8 text-center">

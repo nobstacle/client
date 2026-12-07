@@ -57,12 +57,13 @@ export default function Header({ theme = 'light' }: HeaderProps) {
           <nav className="main-nav" data-visible={navVisible}>
             <ul>
               <li className="nav-dropdown">
-                <a href="#product-tour">Products</a>
+                <a href="/#product-tour">Products</a>
                 <div className="nav-dropdown-content">
                   <div className="dropdown-links">
-                    <a href="#product-tour" onClick={closeNav}>Upselling</a>
-                    <a href="#product-tour" onClick={closeNav}>Display</a>
-                    <a href="#product-tour" onClick={closeNav}>Forms</a>
+                    <Link href="/whatsapp" onClick={closeNav}>WhatsApp</Link>
+                    <a href="/#product-tour" onClick={closeNav}>Upselling</a>
+                    <a href="/#product-tour" onClick={closeNav}>Display</a>
+                    <a href="/#product-tour" onClick={closeNav}>Forms</a>
                   </div>
                   <div className="dropdown-image">
                     <Image src="/PunkyHotel.png" alt="Hotel Lobby" fill style={{ objectFit: 'cover' }} />
@@ -87,7 +88,7 @@ export default function Header({ theme = 'light' }: HeaderProps) {
               </li>
               <li className="mobile-only">
                 <a
-                  href="#contact"
+                  href="/#contact"
                   className="cta-button-mobile"
                   onClick={() => {
                     handleBookDemoClick();
@@ -103,7 +104,7 @@ export default function Header({ theme = 'light' }: HeaderProps) {
           <div className="nav-actions">
             <Button className="signin-link" onClick={() => setSignInOpen(true)}>Sign In</Button>
             <a
-              href="#contact"
+              href="/#contact"
               className="cta-button-header"
               onClick={handleBookDemoClick}
             >

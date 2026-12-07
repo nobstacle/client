@@ -114,10 +114,16 @@ export function isEmbeddedWebView(): boolean {
   const ua = navigator.userAgent || "";
   const referrer = typeof document !== "undefined" ? document.referrer || "" : "";
 
-  // 2. Explicit embedded WebView / Neorcha / Electron / CEF / WebView2 identifiers
+  // 2. Explicit embedded WebView / Neorcha / Cordova / Capacitor / Electron / CEF / WebView2 identifiers
   if (
-    /Neorcha|\bwv\b|WebView|Electron/i.test(ua) ||
+    /Neorcha|\bwv\b|WebView|Electron|Cordova|Capacitor/i.test(ua) ||
     /neorcha/i.test(referrer) ||
+    Boolean((window as any).neorcha) ||
+    Boolean((window as any).Neorcha) ||
+    Boolean((window as any).Capacitor) ||
+    Boolean((window as any).cordova) ||
+    Boolean((window as any).Android) ||
+    Boolean((window as any).AndroidInterface) ||
     Boolean((window as any).chrome?.webview) ||
     Boolean((window as any).cefSharp) ||
     Boolean((window as any).ReactNativeWebView)
@@ -172,6 +178,21 @@ export function shouldUseSafeAudioPipeline(mode?: "client" | "header"): boolean 
   return false;
 }
 
+/**
+ * Only cache & mute a live microphone MediaStream across turns when running in
+ * a verified iOS/iPadOS Home Screen Safari PWA (`navigator.standalone === true`),
+ * where Safari otherwise re-prompts on every `getUserMedia()` call.
+ *
+ * In embedded WebViews (e.g. Neorcha — even if it spoofs a Safari/Chrome UA),
+ * iframes, and desktop/Android browsers, ALWAYS hard-stop tracks once MediaRecorder
+ * finalizes so native audio sessions / hardware capture locks are cleanly released.
+ */
+export function shouldCacheMicStream(): boolean {
+  if (typeof navigator === "undefined") return false;
+  if (isEmbeddedWebView()) return false;
+  return isIOSOrIPadOS() && (navigator as any).standalone === true;
+}
+
 function hasLiveAudioTrack(stream: MediaStream | null): stream is MediaStream {
   if (!stream) return false;
   const tracks = stream.getAudioTracks();
@@ -208,11 +229,11 @@ export async function acquireMicrophoneStream(options?: {
 }): Promise<MediaStream> {
   attachPageHideCleanup();
 
-  const embedded = isEmbeddedWebView();
+  const canCache = shouldCacheMicStream();
   const safeMode = Boolean(options?.safeMode) || shouldUseSafeAudioPipeline();
   const existing = getGlobalCachedStream();
 
-  if (!options?.forceFresh && !embedded && hasLiveAudioTrack(existing)) {
+  if (!options?.forceFresh && canCache && hasLiveAudioTrack(existing)) {
     existing.getAudioTracks().forEach((track) => {
       if (track.readyState === "live") {
         track.enabled = true;
@@ -224,7 +245,7 @@ export async function acquireMicrophoneStream(options?: {
 
   if (options?.forceFresh) {
     stopCachedMicrophoneStream();
-  } else if (embedded) {
+  } else if (!canCache) {
     // Ensure no orphaned uncached capture stream is still live before starting a new one
     const active = getGlobalActiveStream();
     if (active && active !== existing) {
@@ -265,7 +286,7 @@ export async function acquireMicrophoneStream(options?: {
 
     setGlobalActiveStream(stream);
 
-    if (!embedded) {
+    if (canCache) {
       setGlobalCachedStream(stream);
       stream.getAudioTracks().forEach((track) => {
         track.onended = () => {
@@ -303,11 +324,11 @@ export function releaseMicrophoneStream(
 ): void {
   if (!stream) return;
 
-  const embedded = isEmbeddedWebView();
+  const canCache = shouldCacheMicStream();
   const isLive = hasLiveAudioTrack(stream);
-  // Hard-stop in embedded WebViews, when explicitly forced on error/retry, or when tracks are already dead.
-  // On standalone devices (e.g. independent iPad Safari/PWA), mute still-live cached tracks so permission persists.
-  const shouldHardStop = embedded || Boolean(options?.hardStop) || !isLive;
+  // Hard-stop everywhere except verified standalone iOS/iPadOS Home Screen PWAs
+  // (or when explicitly forced on error/retry or when tracks are already dead).
+  const shouldHardStop = !canCache || Boolean(options?.hardStop) || !isLive;
 
   if (shouldHardStop) {
     if (getGlobalCachedStream() === stream) {
