@@ -8,6 +8,7 @@ import {
 import { useSocketContext } from "../context/SocketContextProvider";
 import { useMessageStore } from "../lib/zustand/store/messageStore";
 import { useSearchParams } from "next/navigation";
+import { useSession } from "next-auth/react";
 import { MicIcon } from "./icons/MicIcon";
 import { Spinner } from "./Spinner";
 import { message as antMessage } from "antd";
@@ -17,6 +18,7 @@ import {
   getSharedAnalyserAudioContext,
   isIOSOrIPadOS,
   releaseMicrophoneStream,
+  setMicrophoneCaptureActive,
   shouldCacheMicStream,
   shouldUseSafeAudioPipeline,
   suspendSharedAnalyserAudioContext,
@@ -66,9 +68,17 @@ const LiveTranslationRecorder: React.FC<LiveTranslationRecorderProps> = ({
   const lastFrameTimeRef = useRef<number>(0);
 
   const { emitSendMessage, socketConnected } = useSocketContext();
+  const { data: sessionData } = useSession();
   const params = useSearchParams();
   const { data: companyData } = useCompanyControllerGetCompany();
   const [isInitialized, setIsInitialized] = useState(false);
+  const captureGuardActiveRef = useRef(false);
+
+  const setCaptureGuard = useCallback((active: boolean) => {
+    if (captureGuardActiveRef.current === active) return;
+    captureGuardActiveRef.current = active;
+    setMicrophoneCaptureActive(active);
+  }, []);
 
   const getTargetStation = useCallback((): number => {
     if (station !== undefined && station !== null) {
@@ -164,7 +174,8 @@ const LiveTranslationRecorder: React.FC<LiveTranslationRecorderProps> = ({
     }
 
     translatedAudioPlayer.setMicCapturing(false);
-  }, []);
+    setCaptureGuard(false);
+  }, [setCaptureGuard]);
 
   const getActiveLangCode = useCallback((): string => {
     const store = useMessageStore.getState();
@@ -220,9 +231,15 @@ const LiveTranslationRecorder: React.FC<LiveTranslationRecorderProps> = ({
     setInFlightCount((c) => c + 1);
     try {
       const uploadPayload = buildAudioUploadFile(audioBlob);
+      const accessToken = sessionData?.user?.backendTokens?.at;
       const res = await uploadControllerUploadLiveTranslationFile(
         { file: uploadPayload, langCode },
-        { params: { mode, adminLangCode } },
+        {
+          params: { mode, adminLangCode },
+          ...(accessToken
+            ? { headers: { Authorization: `Bearer ${accessToken}` } }
+            : {}),
+        },
       );
 
       const transcript = res?.transcription?.trim();
@@ -249,7 +266,10 @@ const LiveTranslationRecorder: React.FC<LiveTranslationRecorderProps> = ({
           senderMode: mode,
           adminMessage: res.adminMessage,
           clientMessage: res.clientMessage,
-          audioUrl: res.audioUrl,
+          // Avoid sending duplicate base64 audioUrl alongside adminAudioUrl/clientAudioUrl
+          // so Socket.IO frames stay small and well under maxHttpBufferSize.
+          audioUrl:
+            res.adminAudioUrl || res.clientAudioUrl ? undefined : res.audioUrl,
           adminAudioUrl: res.adminAudioUrl,
           clientAudioUrl: res.clientAudioUrl,
         });
@@ -420,11 +440,8 @@ const LiveTranslationRecorder: React.FC<LiveTranslationRecorderProps> = ({
   const createSafeMediaRecorder = (
     stream: MediaStream,
     chosenMime: string,
-    safeMode: boolean,
   ): MediaRecorder => {
-    // In safe mode (/client, iOS/iPadOS, embedded WebViews like Neorcha), let the WebView
-    // pick its own native hardware-backed MediaRecorder container/codec without forcing mimeType.
-    if (safeMode || !chosenMime) {
+    if (!chosenMime) {
       return new MediaRecorder(stream);
     }
     try {
@@ -437,9 +454,11 @@ const LiveTranslationRecorder: React.FC<LiveTranslationRecorderProps> = ({
   const startRecording = async () => {
     if (recordingRef.current || startingRef.current) return;
     startingRef.current = true;
+    setCaptureGuard(true);
 
     try {
       if (!isInitialized) {
+        setCaptureGuard(false);
         antMessage.error(
           "Your browser does not support microphone access. Please use Chrome, Firefox, or Safari.",
         );
@@ -447,6 +466,7 @@ const LiveTranslationRecorder: React.FC<LiveTranslationRecorderProps> = ({
       }
 
       const safeMode = shouldUseSafeAudioPipeline(mode);
+      const ios = isIOSOrIPadOS();
       const hardStopOnFinish = !shouldCacheMicStream();
 
       // Stop any active TTS synchronously BEFORE requesting the mic so user-gesture
@@ -454,21 +474,25 @@ const LiveTranslationRecorder: React.FC<LiveTranslationRecorderProps> = ({
       // a playback/capture AVAudioSession conflict.
       translatedAudioPlayer.prepareForMicCapture();
 
-      let stream = await acquireMicrophoneStream({ safeMode });
+      const stream = await acquireMicrophoneStream({ safeMode });
 
       // If the component unmounted while waiting for getUserMedia, release immediately
       if (!mountedRef.current) {
         releaseMicrophoneStream(stream, { hardStop: true });
         translatedAudioPlayer.setMicCapturing(false);
+        setCaptureGuard(false);
         return;
       }
 
-      const supportedMimeTypes = safeMode ? [] : getSupportedMimeTypes();
+      const supportedMimeTypes = getSupportedMimeTypes();
       const chosenMime = supportedMimeTypes[0] || "";
       mimeTypeRef.current = chosenMime;
 
-      const initAndStartRecorder = (targetStream: MediaStream): MediaRecorder => {
-        const rec = createSafeMediaRecorder(targetStream, chosenMime, safeMode);
+      const initAndStartRecorder = (
+        targetStream: MediaStream,
+        preferredMime: string,
+      ): MediaRecorder => {
+        const rec = createSafeMediaRecorder(targetStream, preferredMime);
         const chunks: Blob[] = [];
 
         rec.ondataavailable = (event) => {
@@ -479,7 +503,7 @@ const LiveTranslationRecorder: React.FC<LiveTranslationRecorderProps> = ({
 
         rec.onstop = () => {
           const actualMimeType =
-            rec.mimeType || chosenMime || (isIOSOrIPadOS() ? "audio/mp4" : "audio/webm");
+            rec.mimeType || preferredMime || (ios ? "audio/mp4" : "audio/webm");
           const audioBlob = new Blob(chunks, { type: actualMimeType });
 
           // Release/mute stream ONLY after MediaRecorder has finalized its output buffer
@@ -508,9 +532,14 @@ const LiveTranslationRecorder: React.FC<LiveTranslationRecorderProps> = ({
           stopRecording(false, "mic_error");
         };
 
-        // Start without a short timeslice: avoids WebKit/WKWebView MP4 muxer instability
-        // and produces a single clean audio container when recorder.stop() is called.
-        rec.start();
+        // On iOS/iPadOS Safari & WKWebView, omit timeslice to avoid MP4 moov/mdat
+        // muxer corruption. On Chromium/Android/Electron WebViews, flush every 500ms
+        // to keep memory pressure low.
+        if (ios) {
+          rec.start();
+        } else {
+          rec.start(500);
+        }
         return rec;
       };
 
@@ -523,23 +552,12 @@ const LiveTranslationRecorder: React.FC<LiveTranslationRecorderProps> = ({
 
       let recorder: MediaRecorder;
       try {
-        recorder = initAndStartRecorder(stream);
+        recorder = initAndStartRecorder(stream, chosenMime);
       } catch {
-        // Always stop the failed stream and give WebKit/WebView a brief cooldown
-        // before re-acquiring so two AVAudioSession capture pipelines never collide.
-        releaseMicrophoneStream(stream, { hardStop: true });
-        await new Promise((resolve) => setTimeout(resolve, 120));
-        if (!mountedRef.current) {
-          translatedAudioPlayer.setMicCapturing(false);
-          return;
-        }
-        stream = await acquireMicrophoneStream({ forceFresh: true, safeMode });
-        if (!mountedRef.current) {
-          releaseMicrophoneStream(stream, { hardStop: true });
-          translatedAudioPlayer.setMicCapturing(false);
-          return;
-        }
-        recorder = initAndStartRecorder(stream);
+        // Retry with browser default codec on the SAME stream synchronously
+        // (never call getUserMedia a second time after a setTimeout, which loses
+        // user-gesture activation and can trigger a second WebView permission prompt).
+        recorder = initAndStartRecorder(stream, "");
       }
 
       streamRef.current = stream;
@@ -551,6 +569,7 @@ const LiveTranslationRecorder: React.FC<LiveTranslationRecorderProps> = ({
     } catch (error: any) {
       console.error("[LiveTranslationMic] Error accessing microphone:", error);
       translatedAudioPlayer.setMicCapturing(false);
+      setCaptureGuard(false);
       stopRecording(false, "mic_error");
 
       if (
@@ -588,7 +607,14 @@ const LiveTranslationRecorder: React.FC<LiveTranslationRecorderProps> = ({
   useEffect(() => {
     mountedRef.current = true;
     const handleVisibilityOrHide = () => {
-      if (document.visibilityState === "hidden" && recordingRef.current) {
+      if (document.visibilityState !== "hidden") return;
+      // Ignore brief visibility flickers caused by native OS/Neorcha mic permission
+      // sheets or audio status banners during the first 2.5 seconds of capture.
+      if (startingRef.current) return;
+      if (
+        recordingRef.current &&
+        performance.now() - recordingStartTimeRef.current > 2500
+      ) {
         stopRecording(false, "page_hidden");
       }
     };
@@ -606,8 +632,9 @@ const LiveTranslationRecorder: React.FC<LiveTranslationRecorderProps> = ({
       document.removeEventListener("visibilitychange", handleVisibilityOrHide);
       window.removeEventListener("pagehide", handlePageHide);
       stopRecording(false, "unmount");
+      setCaptureGuard(false);
     };
-  }, [stopRecording]);
+  }, [stopRecording, setCaptureGuard]);
 
   const isTranslating = inFlightCount > 0;
   const isDisabled = !isInitialized || (!socketConnected && mode === "client");

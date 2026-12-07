@@ -1767,6 +1767,9 @@ const ClientHeader = ({ user }: ClientHeaderProps) => {
         if (!isInIframe) return;
 
         const handler = (event: MessageEvent) => {
+            // Only accept messages from our direct parent container/extension and reject malformed payloads
+            if (event.source !== window.parent) return;
+            if (!event.data || typeof event.data !== 'object') return;
 
             if (event.data.type === 'HAMBURGER_CLOSED' || event.data.type === 'HAMBURGER_DROPDOWN_CLOSED') {
                 setIsHamburgerMenuOpen(false);

@@ -16,6 +16,7 @@ import {
   getSharedAnalyserAudioContext,
   isIOSOrIPadOS,
   releaseMicrophoneStream,
+  setMicrophoneCaptureActive,
   shouldUseSafeAudioPipeline,
   suspendSharedAnalyserAudioContext,
 } from "../utils/microphoneManager";
@@ -40,6 +41,12 @@ const AudioRecorder: React.FC<AudioRecorderProps> = ({
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const startingRef = useRef(false);
   const mountedRef = useRef(true);
+  const captureGuardActiveRef = useRef(false);
+  const setCaptureGuard = useCallback((active: boolean) => {
+    if (captureGuardActiveRef.current === active) return;
+    captureGuardActiveRef.current = active;
+    setMicrophoneCaptureActive(active);
+  }, []);
   const streamRef = useRef<MediaStream | null>(null);
   const audioChunks = useRef<Blob[]>([]);
   const mediaSourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
@@ -142,6 +149,7 @@ const AudioRecorder: React.FC<AudioRecorderProps> = ({
 
     suspendSharedAnalyserAudioContext();
     translatedAudioPlayer.setMicCapturing(false);
+    setCaptureGuard(false);
     setAudioLevel(0);
     setCountdown(0);
   };
@@ -216,9 +224,11 @@ const AudioRecorder: React.FC<AudioRecorderProps> = ({
   const startRecording = async () => {
     if (recording || startingRef.current) return;
     startingRef.current = true;
+    setCaptureGuard(true);
 
     try {
       if (!isInitialized) {
+        setCaptureGuard(false);
         antMessage.error(
           "Your browser does not support microphone access. Please use Chrome, Firefox, or Safari."
         );
@@ -229,28 +239,33 @@ const AudioRecorder: React.FC<AudioRecorderProps> = ({
       console.log("[Mic] Requesting microphone access...");
 
       const safeMode = shouldUseSafeAudioPipeline(mode);
+      const ios = isIOSOrIPadOS();
       translatedAudioPlayer.prepareForMicCapture();
-      let stream = await acquireMicrophoneStream({ safeMode });
+      const stream = await acquireMicrophoneStream({ safeMode });
 
       if (!mountedRef.current) {
         releaseMicrophoneStream(stream, { hardStop: true });
         translatedAudioPlayer.setMicCapturing(false);
+        setCaptureGuard(false);
         return;
       }
 
-      const supportedMimeTypes = safeMode ? [] : getSupportedMimeTypes();
-      const mimeType = supportedMimeTypes[0];
+      const supportedMimeTypes = getSupportedMimeTypes();
+      const mimeType = supportedMimeTypes[0] || "";
 
       console.log("[Mic] Supported MIME types:", supportedMimeTypes);
       console.log("[Mic] Using MIME type:", mimeType);
 
-      const initAndStartRecorder = (targetStream: MediaStream): MediaRecorder => {
+      const initAndStartRecorder = (
+        targetStream: MediaStream,
+        preferredMime: string,
+      ): MediaRecorder => {
         let rec: MediaRecorder;
-        if (safeMode || !mimeType) {
+        if (!preferredMime) {
           rec = new MediaRecorder(targetStream);
         } else {
           try {
-            rec = new MediaRecorder(targetStream, { mimeType });
+            rec = new MediaRecorder(targetStream, { mimeType: preferredMime });
           } catch {
             rec = new MediaRecorder(targetStream);
           }
@@ -265,7 +280,7 @@ const AudioRecorder: React.FC<AudioRecorderProps> = ({
         rec.onstop = async () => {
           try {
             const actualMimeType =
-              rec.mimeType || mimeType || (isIOSOrIPadOS() ? "audio/mp4" : "audio/webm");
+              rec.mimeType || preferredMime || (ios ? "audio/mp4" : "audio/webm");
             const audioBlob = new Blob(audioChunks.current, {
               type: actualMimeType,
             });
@@ -295,27 +310,19 @@ const AudioRecorder: React.FC<AudioRecorderProps> = ({
           cleanupStream();
         };
 
-        rec.start();
+        if (ios) {
+          rec.start();
+        } else {
+          rec.start(500);
+        }
         return rec;
       };
 
       let recorder: MediaRecorder;
       try {
-        recorder = initAndStartRecorder(stream);
+        recorder = initAndStartRecorder(stream, mimeType);
       } catch {
-        releaseMicrophoneStream(stream, { hardStop: true });
-        await new Promise((resolve) => setTimeout(resolve, 120));
-        if (!mountedRef.current) {
-          translatedAudioPlayer.setMicCapturing(false);
-          return;
-        }
-        stream = await acquireMicrophoneStream({ forceFresh: true, safeMode });
-        if (!mountedRef.current) {
-          releaseMicrophoneStream(stream, { hardStop: true });
-          translatedAudioPlayer.setMicCapturing(false);
-          return;
-        }
-        recorder = initAndStartRecorder(stream);
+        recorder = initAndStartRecorder(stream, "");
       }
 
       mediaRecorderRef.current = recorder;
@@ -497,7 +504,12 @@ const AudioRecorder: React.FC<AudioRecorderProps> = ({
       cleanupStream(true);
     };
     const handleVisibility = () => {
-      if (document.visibilityState === "hidden" && mediaRecorderRef.current) {
+      if (document.visibilityState !== "hidden") return;
+      if (startingRef.current) return;
+      if (
+        mediaRecorderRef.current &&
+        Date.now() - recordingStartTimeRef.current > 2500
+      ) {
         stopActiveOnHide();
       }
     };

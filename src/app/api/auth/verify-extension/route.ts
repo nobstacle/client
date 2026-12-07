@@ -2,9 +2,18 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { decode } from "next-auth/jwt";
+import { isTrustedNobstacleOrigin } from "@/lib/trusted-origins";
 
 export async function POST(req: NextRequest) {
   try {
+    const origin = req.headers.get("origin");
+    if (origin && !isTrustedNobstacleOrigin(origin, req.nextUrl.origin)) {
+      return NextResponse.json(
+        { authenticated: false, error: "Origin not allowed" },
+        { status: 403, headers: { "Cache-Control": "no-store" } },
+      );
+    }
+
     const { sessionToken } = await req.json();
 
     if (!sessionToken || typeof sessionToken !== "string") {
@@ -42,11 +51,14 @@ export async function POST(req: NextRequest) {
       : "next-auth.session-token";
 
     // Return response that sets the cookie
-    const response = NextResponse.json({
-      authenticated: true,
-      cookieSet: true,
-      message: "Cookie set, iframe should now use useSession()",
-    });
+    const response = NextResponse.json(
+      {
+        authenticated: true,
+        cookieSet: true,
+        message: "Cookie set, iframe should now use useSession()",
+      },
+      { headers: { "Cache-Control": "no-store" } },
+    );
 
     response.cookies.set(cookieName, sessionToken, {
       httpOnly: true,

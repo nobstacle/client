@@ -15,9 +15,10 @@ declare global {
 
 interface HeaderProps {
   theme?: 'light' | 'dark';
+  onBookDemoClick?: () => void;
 }
 
-export default function Header({ theme = 'light' }: HeaderProps) {
+export default function Header({ theme = 'light', onBookDemoClick }: HeaderProps) {
   const [scrolled, setScrolled] = useState(false);
   const [navVisible, setNavVisible] = useState(false);
   const [signInOpen, setSignInOpen] = useState(false);
@@ -33,12 +34,24 @@ export default function Header({ theme = 'light' }: HeaderProps) {
 
   const isDark = theme === 'dark' && !scrolled;
 
-  const handleBookDemoClick = () => {
+  const handleBookDemoClick = (e?: React.MouseEvent<HTMLAnchorElement>) => {
     // Fire Google Ads conversion tag
     if (typeof window !== "undefined" && typeof window.gtag !== "undefined") {
       window.gtag('event', 'conversion', {
         send_to: 'AW-17688003710/AbCdEfGhIjKLMn',
       });
+    }
+    if (onBookDemoClick) {
+      e?.preventDefault();
+      onBookDemoClick();
+    }
+  };
+
+  const handleContactNavClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    closeNav();
+    if (onBookDemoClick) {
+      e.preventDefault();
+      onBookDemoClick();
     }
   };
 
@@ -60,7 +73,7 @@ export default function Header({ theme = 'light' }: HeaderProps) {
                 <a href="/#product-tour">Products</a>
                 <div className="nav-dropdown-content">
                   <div className="dropdown-links">
-                    <Link href="/whatsapp" onClick={closeNav}>WhatsApp</Link>
+                    <Link href="/whatsapp" onClick={closeNav}>Whatsapp API</Link>
                     <a href="/#product-tour" onClick={closeNav}>Upselling</a>
                     <a href="/#product-tour" onClick={closeNav}>Display</a>
                     <a href="/#product-tour" onClick={closeNav}>Forms</a>
@@ -75,7 +88,7 @@ export default function Header({ theme = 'light' }: HeaderProps) {
               <li><a href="/blog" onClick={closeNav}>Blog</a></li>
               <li><a href="/#faq" onClick={closeNav}>FAQ</a></li>
 
-              <li><a href="/#contact" onClick={closeNav}>Contact</a></li>
+              <li><a href="/#contact" onClick={handleContactNavClick}>Contact</a></li>
 
               {/* Mobile-only */}
               <li className="mobile-only">
@@ -90,8 +103,8 @@ export default function Header({ theme = 'light' }: HeaderProps) {
                 <a
                   href="/#contact"
                   className="cta-button-mobile"
-                  onClick={() => {
-                    handleBookDemoClick();
+                  onClick={(e) => {
+                    handleBookDemoClick(e);
                     closeNav();
                   }}
                 >

@@ -134,7 +134,7 @@ function sanitizeExtensionHtml(rawHtml) {
   try {
     const parser = new DOMParser();
     const doc = parser.parseFromString(rawHtml, 'text/html');
-    const blockedTags = new Set(['script', 'iframe', 'object', 'embed', 'base', 'meta', 'link']);
+    const blockedTags = new Set(['script', 'iframe', 'object', 'embed', 'base', 'meta', 'link', 'template', 'noscript', 'math']);
 
     const clean = (root) => {
       for (const node of Array.from(root.childNodes)) {
@@ -150,8 +150,8 @@ function sanitizeExtensionHtml(rawHtml) {
             if (name.startsWith('on')) {
               node.removeAttribute(attr.name);
             } else if (
-              (name === 'href' || name === 'src' || name === 'action' || name === 'formaction') &&
-              (val.startsWith('javascript:') || val.startsWith('vbscript:') || val.startsWith('data:text/html'))
+              (name === 'href' || name === 'xlink:href' || name === 'src' || name === 'action' || name === 'formaction') &&
+              (val.startsWith('javascript:') || val.startsWith('vbscript:') || val.startsWith('data:'))
             ) {
               node.removeAttribute(attr.name);
             }
@@ -2828,7 +2828,7 @@ async function injectHeader() {
       if (event.data.type === 'STATION_PICKER_HTML') {
         const placeholder = document.getElementById('station-picker-placeholder');
         if (placeholder) {
-          placeholder.outerHTML = event.data.html;
+          placeholder.outerHTML = sanitizeExtensionHtml(event.data.html);
           setTimeout(() => {
             const select = document.getElementById('extension-station-select');
             if (select) {

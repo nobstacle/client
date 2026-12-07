@@ -1,7 +1,10 @@
 import { getToken } from "next-auth/jwt";
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
-import { applyExpiredAuthCookies } from "./lib/session-cookies";
+import {
+  getAllowedExtensionFrameAncestors,
+  isTrustedNobstacleOrigin,
+} from "./lib/trusted-origins";
 
 export async function middleware(req: NextRequest) {
   const url = req.nextUrl.clone();
@@ -37,7 +40,15 @@ export async function middleware(req: NextRequest) {
     pathname === "/api/auth/providers" ||
     pathname.startsWith("/api/auth/callback/")
   ) {
-    return NextResponse.next();
+    const response = NextResponse.next();
+  if (
+    pathname.startsWith("/dashboard") ||
+    pathname.startsWith("/client") ||
+    pathname.startsWith("/onboard")
+  ) {
+    response.headers.set("Cache-Control", "private, no-store");
+  }
+  return response;
   }
 
   // Exact case-sensitive redirect from legacy /Whatsapp to canonical /whatsapp
@@ -60,7 +71,15 @@ export async function middleware(req: NextRequest) {
     "/blog",
   ]);
   if (publicNoAuthPaths.has(pathname) || pathname.startsWith("/blog/")) {
-    return NextResponse.next();
+    const response = NextResponse.next();
+  if (
+    pathname.startsWith("/dashboard") ||
+    pathname.startsWith("/client") ||
+    pathname.startsWith("/onboard")
+  ) {
+    response.headers.set("Cache-Control", "private, no-store");
+  }
+  return response;
   }
 
   const secret = process.env.NEXTAUTH_SECRET;
@@ -104,19 +123,12 @@ export async function middleware(req: NextRequest) {
         : "";
     response.headers.set(
       "Content-Security-Policy",
-      `frame-ancestors 'self' https://nobstacle.com https://www.nobstacle.com chrome-extension://*${extraAncestors ? " " + extraAncestors : ""}${devAncestors}`
+      `frame-ancestors 'self' https://nobstacle.com https://www.nobstacle.com ${getAllowedExtensionFrameAncestors()}${extraAncestors ? " " + extraAncestors : ""}${devAncestors}`
     );
-    // Restrict credentialed CORS to Nobstacle domains and Chrome extension origins only (no arbitrary origin reflection)
+    // Restrict credentialed CORS to Nobstacle domains and pinned/valid Chrome extension origins only
     const origin = req.headers.get("origin");
     const isAllowedCorsOrigin = Boolean(
-      origin &&
-      (
-        origin === "https://nobstacle.com" ||
-        origin === "https://www.nobstacle.com" ||
-        origin.startsWith("chrome-extension://") ||
-        (process.env.NODE_ENV !== "production" &&
-          (origin.startsWith("http://localhost:") || origin.startsWith("http://127.0.0.1:")))
-      )
+      origin && isTrustedNobstacleOrigin(origin, req.nextUrl.origin)
     );
     if (origin && isAllowedCorsOrigin) {
       response.headers.set("Access-Control-Allow-Origin", origin);
@@ -167,7 +179,15 @@ export async function middleware(req: NextRequest) {
 
   // ── NextAuth routes ────────────────────────────────────────────────────────
   if (pathname.startsWith("/api/auth")) {
-    return NextResponse.next();
+    const response = NextResponse.next();
+  if (
+    pathname.startsWith("/dashboard") ||
+    pathname.startsWith("/client") ||
+    pathname.startsWith("/onboard")
+  ) {
+    response.headers.set("Cache-Control", "private, no-store");
+  }
+  return response;
   }
 
   // ── Require auth ───────────────────────────────────────────────────────────
@@ -200,8 +220,8 @@ export async function middleware(req: NextRequest) {
   // ── Homepage redirects ─────────────────────────────────────────────────────
   if (pathname === "/") {
     if (url.searchParams.get("loggedOut")) {
+      // Do NOT expire cookies on GET (prevents cross-site logout CSRF); POST /api/auth/clear-session already cleared them
       const response = NextResponse.next();
-      applyExpiredAuthCookies(response.headers);
       response.headers.set("Cache-Control", "no-store");
       return response;
     }
@@ -297,7 +317,15 @@ export async function middleware(req: NextRequest) {
     }
   }
 
-  return NextResponse.next();
+  const response = NextResponse.next();
+  if (
+    pathname.startsWith("/dashboard") ||
+    pathname.startsWith("/client") ||
+    pathname.startsWith("/onboard")
+  ) {
+    response.headers.set("Cache-Control", "private, no-store");
+  }
+  return response;
 }
 
 export const config = {

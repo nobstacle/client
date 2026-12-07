@@ -7,6 +7,7 @@ import Footer from "@/components/home/Footer";
 import ScrollObserver from "@/components/client-helpers/ScrollObserver";
 import { BlogPost } from "@/data/blogPosts";
 import MarkdownRenderer from "@/components/blog/MarkdownRenderer";
+import { serializeJsonLd } from "@/lib/trusted-origins";
 import "@/styles/home.css";
 
 interface Props {
@@ -192,7 +193,7 @@ export default async function BlogPostPage({ params }: Props) {
       {/* JSON-LD for Search Engines */}
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+        dangerouslySetInnerHTML={{ __html: serializeJsonLd(jsonLd) }}
       />
 
       {/* Article Header */}

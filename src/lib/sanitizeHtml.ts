@@ -1,9 +1,7 @@
-/**
- * Lightweight, zero-dependency HTML sanitizer for rich UI fragments.
- * Strips dangerous elements (<script>, <iframe>, <object>, <embed>, <svg>, <form>, <style>),
- * removes all inline event handlers (on*), and blocks javascript:/data:/vbscript: URIs.
- */
-const ALLOWED_TAGS = new Set([
+import DOMPurify from "dompurify";
+import { isSafeHrefUrl } from "./trusted-origins";
+
+const ALLOWED_TAGS = [
   "b",
   "strong",
   "i",
@@ -22,89 +20,56 @@ const ALLOWED_TAGS = new Set([
   "small",
   "mark",
   "a",
-]);
+];
 
-const ALLOWED_ATTRS = new Set(["class", "href", "target", "rel", "title"]);
+const ALLOWED_ATTR = ["class", "href", "target", "rel", "title"];
 
-function isSafeUrl(url: string): boolean {
-  const normalized = url.replace(/[\u0000-\u0020]+/g, "").toLowerCase();
-  if (!normalized) return false;
-  return (
-    normalized.startsWith("https://") ||
-    normalized.startsWith("http://") ||
-    normalized.startsWith("mailto:") ||
-    normalized.startsWith("/") ||
-    normalized.startsWith("#")
-  );
+let hooksRegistered = false;
+
+function ensureDomPurifyHooks(): void {
+  if (hooksRegistered || typeof window === "undefined") return;
+  hooksRegistered = true;
+
+  DOMPurify.addHook("afterSanitizeAttributes", (node) => {
+    if ("hasAttribute" in node && node.hasAttribute("href")) {
+      const href = node.getAttribute("href");
+      if (!isSafeHrefUrl(href)) {
+        node.removeAttribute("href");
+      }
+    }
+    if ("tagName" in node && node.tagName === "A" && node.getAttribute("target") === "_blank") {
+      node.setAttribute("rel", "noopener noreferrer");
+    }
+  });
 }
 
+function escapeHtmlForSsr(input: string): string {
+  return input
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+/**
+ * Sanitizes rich HTML fragments with DOMPurify (mXSS-hardened) in the browser
+ * and strict HTML escaping during SSR so no unsanitized markup can ever be emitted.
+ */
 export function sanitizeHtml(dirty?: string | null): string {
   if (!dirty) return "";
   const input = String(dirty);
 
-  // Browser environment: parse cleanly via native DOMParser
-  if (typeof window !== "undefined" && typeof DOMParser !== "undefined") {
-    const parser = new DOMParser();
-    const doc = parser.parseFromString(input, "text/html");
-
-    const cleanNode = (node: Node): void => {
-      const children = Array.from(node.childNodes);
-      for (const child of children) {
-        if (child.nodeType === Node.ELEMENT_NODE) {
-          const el = child as Element;
-          const tag = el.tagName.toLowerCase();
-
-          if (!ALLOWED_TAGS.has(tag)) {
-            if (
-              tag === "script" ||
-              tag === "style" ||
-              tag === "iframe" ||
-              tag === "object" ||
-              tag === "embed" ||
-              tag === "svg"
-            ) {
-              el.remove();
-            } else {
-              // Unwrap disallowed non-executable tag while keeping safe text/children
-              cleanNode(el);
-              while (el.firstChild) {
-                node.insertBefore(el.firstChild, el);
-              }
-              el.remove();
-            }
-            continue;
-          }
-
-          for (const attr of Array.from(el.attributes)) {
-            const attrName = attr.name.toLowerCase();
-            if (!ALLOWED_ATTRS.has(attrName) || attrName.startsWith("on")) {
-              el.removeAttribute(attr.name);
-              continue;
-            }
-            if (attrName === "href" && !isSafeUrl(attr.value)) {
-              el.removeAttribute(attr.name);
-            }
-          }
-
-          if (tag === "a" && el.getAttribute("target") === "_blank") {
-            el.setAttribute("rel", "noopener noreferrer");
-          }
-
-          cleanNode(el);
-        } else if (child.nodeType === Node.COMMENT_NODE) {
-          child.parentNode?.removeChild(child);
-        }
-      }
-    };
-
-    cleanNode(doc.body);
-    return doc.body.innerHTML;
+  if (typeof window !== "undefined") {
+    ensureDomPurifyHooks();
+    return DOMPurify.sanitize(input, {
+      ALLOWED_TAGS,
+      ALLOWED_ATTR,
+      ALLOW_DATA_ATTR: false,
+      FORBID_TAGS: ["script", "style", "iframe", "object", "embed", "svg", "math", "form", "template", "noscript"],
+      FORBID_ATTR: ["style"],
+    });
   }
 
-  // SSR fallback: strip all tags except basic inline formatting tags
-  return input
-    .replace(/<script[\s\S]*?<\/script>/gi, "")
-    .replace(/<style[\s\S]*?<\/style>/gi, "")
-    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
-    .replace(/javascript:/gi, "");
+  return escapeHtmlForSsr(input);
 }

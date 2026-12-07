@@ -2,24 +2,17 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { decode } from "next-auth/jwt";
+import { isTrustedNobstacleOrigin } from "@/lib/trusted-origins";
 
 export async function POST(req: NextRequest) {
   try {
     // Reject cross-origin calls from untrusted websites
     const origin = req.headers.get("origin");
-    if (origin) {
-      const isTrusted =
-        origin === "https://nobstacle.com" ||
-        origin === "https://www.nobstacle.com" ||
-        origin.startsWith("chrome-extension://") ||
-        (process.env.NODE_ENV !== "production" &&
-          (origin.startsWith("http://localhost:") || origin.startsWith("http://127.0.0.1:")));
-      if (!isTrusted) {
-        return NextResponse.json(
-          { authenticated: false, error: "Origin not allowed" },
-          { status: 403 }
-        );
-      }
+    if (origin && !isTrustedNobstacleOrigin(origin, req.nextUrl.origin)) {
+      return NextResponse.json(
+        { authenticated: false, error: "Origin not allowed" },
+        { status: 403, headers: { "Cache-Control": "no-store" } }
+      );
     }
 
     const { sessionToken } = await req.json();

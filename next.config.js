@@ -41,6 +41,16 @@ const withPWA = require("@ducanh2912/next-pwa").default({
         },
       },
       {
+        // Never cache authenticated app/kiosk HTML pages in Workbox (protects shared reception desks)
+        urlPattern: ({ url, sameOrigin }) =>
+          sameOrigin &&
+          (url.pathname.startsWith("/dashboard") ||
+            url.pathname.startsWith("/client") ||
+            url.pathname.startsWith("/header-only") ||
+            url.pathname.startsWith("/onboard")),
+        handler: "NetworkOnly",
+      },
+      {
         urlPattern: ({ request }) => request.mode === "navigate",
         handler: "NetworkFirst",
         options: {
@@ -75,12 +85,33 @@ const withPWA = require("@ducanh2912/next-pwa").default({
   },
 });
 
+const isDev = process.env.NODE_ENV !== "production";
+const devConnectOrigins = isDev
+  ? " http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:*"
+  : "";
+const devFrameOrigins = isDev ? " http://localhost:* http://127.0.0.1:*" : "";
+
+const baseCspDirectives = [
+  "default-src 'self'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://connect.facebook.net https://maps.googleapis.com https://www.googletagmanager.com https://www.google-analytics.com https://pagead2.googlesyndication.com https://www.googleadservices.com https://googleads.g.doubleclick.net https://assets.calendly.com https://unpkg.com",
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://assets.calendly.com",
+  "img-src 'self' data: blob: https:",
+  "media-src 'self' data: blob: https:",
+  "font-src 'self' data: https://fonts.gstatic.com https://maps.gstatic.com",
+  "worker-src 'self' blob:",
+  `frame-src 'self' https:${devFrameOrigins}`,
+  `connect-src 'self' https: wss:${devConnectOrigins}`,
+].join("; ");
+
 const nextConfig = {
   poweredByHeader: false,
   async headers() {
     return [
       {
-        // Baseline security headers for all routes (CSP starts in Report-Only to guarantee zero UI/iframe breakage)
+        // Enforced baseline security headers for all routes
         source: "/(.*)",
         headers: [
           {
@@ -95,17 +126,25 @@ const nextConfig = {
             key: "Referrer-Policy",
             value: "strict-origin-when-cross-origin",
           },
-          {
-            key: "Content-Security-Policy-Report-Only",
-            value:
-              "default-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://connect.facebook.net https://maps.googleapis.com https://www.googletagmanager.com https://pagead2.googlesyndication.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; font-src 'self' data: https://fonts.gstatic.com; frame-src 'self' https://form.jotform.com https://*.jotform.com https://www.facebook.com https://web.facebook.com https://*.google.com; connect-src 'self' https: wss:;",
-          },
         ],
       },
       {
-        // Restrict Permissions-Policy on standard routes without emitting a conflicting header on /client or /header-only
-        source: "/((?!header-only|client).*)",
+        // Enforced CSP + framing protection on standard routes (excluding embeddable /client, /header-only, /forms, /pair)
+        source: "/((?!header-only|client|forms|pair).*)",
         headers: [
+          {
+            key: "Content-Security-Policy",
+            value: `${baseCspDirectives}; frame-ancestors 'self'`,
+          },
+          {
+            // Allows Meta FB.login popups while isolating cross-origin browsing contexts (excluded on /client so embedded host wrappers like Neorcha are never severed)
+            key: "Cross-Origin-Opener-Policy",
+            value: "same-origin-allow-popups",
+          },
+          {
+            key: "Cross-Origin-Resource-Policy",
+            value: "same-site",
+          },
           {
             key: "Permissions-Policy",
             value: "camera=(self), microphone=(self), geolocation=(self)",
@@ -117,9 +156,32 @@ const nextConfig = {
         ],
       },
       {
+        // Enforced CSP without restrictive frame-ancestors on intentionally embeddable routes (/forms, /pair)
+        source: "/forms/:path*",
+        headers: [
+          {
+            key: "Content-Security-Policy",
+            value: baseCspDirectives,
+          },
+        ],
+      },
+      {
+        source: "/pair/:path*",
+        headers: [
+          {
+            key: "Content-Security-Policy",
+            value: baseCspDirectives,
+          },
+        ],
+      },
+      {
         // Allow microphone/camera on /client and /header-only when embedded inside Neorcha or desk wrappers
         source: "/client/:path*",
         headers: [
+          {
+            key: "Content-Security-Policy",
+            value: baseCspDirectives,
+          },
           {
             key: "Permissions-Policy",
             value: "camera=*, microphone=*, geolocation=*",
@@ -129,6 +191,10 @@ const nextConfig = {
       {
         source: "/client",
         headers: [
+          {
+            key: "Content-Security-Policy",
+            value: baseCspDirectives,
+          },
           {
             key: "Permissions-Policy",
             value: "camera=*, microphone=*, geolocation=*",

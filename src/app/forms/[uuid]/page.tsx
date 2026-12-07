@@ -2,6 +2,7 @@
 
 import { useParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
+import { isSafeIframeUrl } from '@/lib/trusted-origins';
 
 const FormByUUID = () => {
   const { uuid } = useParams();
@@ -28,7 +29,11 @@ const FormByUUID = () => {
       })
       .then((data) => {
         if (!data) return;
-        setFormUrl(data.data.iframeUrl);
+        const candidateUrl = data?.data?.iframeUrl;
+        if (!isSafeIframeUrl(candidateUrl)) {
+          throw new Error('Invalid form URL');
+        }
+        setFormUrl(candidateUrl);
         setExpiredReason(null);
         setError(null);
       })

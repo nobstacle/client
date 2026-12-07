@@ -22,6 +22,7 @@ const SESSION_CACHE_TTL_MS = 30_000; // 30 seconds
 let _cachedSession: Awaited<ReturnType<typeof getSession>> | null = null;
 let _sessionPromise: Promise<Awaited<ReturnType<typeof getSession>>> | null = null;
 let _sessionCachedAt = 0;
+let _lastValidAccessToken: string | null = null;
 
 /**
  * Returns the current next-auth session, re-using a shared in-flight promise
@@ -45,6 +46,9 @@ const getCachedSession = (): Promise<Awaited<ReturnType<typeof getSession>>> => 
   _sessionPromise = getSession().then((session) => {
     _cachedSession = session;
     _sessionCachedAt = Date.now();
+    if (session?.user?.backendTokens?.at) {
+      _lastValidAccessToken = session.user.backendTokens.at;
+    }
     _sessionPromise = null; // clear the in-flight ref
     return session;
   }).catch((err) => {
@@ -60,6 +64,7 @@ export const invalidateSessionCache = () => {
   _cachedSession = null;
   _sessionPromise = null;
   _sessionCachedAt = 0;
+  _lastValidAccessToken = null;
 };
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -87,8 +92,12 @@ export const nobstacleBackendApiInstance = async <T>(
     delete mergedHeaders["content-type"];
   }
 
-  if (token?.user?.backendTokens?.at) {
-    mergedHeaders.Authorization = `Bearer ${token.user.backendTokens.at}`;
+  const resolvedAccessToken =
+    token?.user?.backendTokens?.at ||
+    _lastValidAccessToken;
+
+  if (!mergedHeaders.Authorization && !mergedHeaders.authorization && resolvedAccessToken) {
+    mergedHeaders.Authorization = `Bearer ${resolvedAccessToken}`;
   }
 
   const source = Axios.CancelToken.source();

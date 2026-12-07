@@ -14,8 +14,11 @@ export const Logout: React.FC = () => {
 
     } catch (error) {
       console.error('Logout error:', error);
-      // Fallback: navigate to NextAuth signout endpoint directly
-      window.location.replace("/api/auth/clear-session");
+      // Fallback: POST clear-session then return to landing page
+      try {
+        await fetch("/api/auth/clear-session", { method: "POST", credentials: "include", cache: "no-store" });
+      } catch {}
+      window.location.replace("/");
     }
   };
 

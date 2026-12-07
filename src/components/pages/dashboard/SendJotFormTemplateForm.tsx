@@ -4,7 +4,7 @@ import { useForm } from "react-hook-form";
 import * as yup from "yup";
 import { useSocketContext } from "../../../context/SocketContextProvider";
 import "../../../styles/base.css";
-import { useSession } from "next-auth/react";
+import { useSession, getSession } from "next-auth/react";
 import axios from 'axios';
 import { FaFileDownload, FaFileUpload, FaCopy, FaFilePdf, FaSearch, FaTrash, FaCheck, FaTimes, FaEdit, FaFileExport, FaWhatsapp } from "react-icons/fa";
 import { toast, Bounce } from 'react-toastify';
@@ -554,21 +554,47 @@ export const SendJotFormTemplateForm = ({ onSend }: { onSend: (url: string) => v
 			);
 		}
 
-		// Handle PDF download
+		// Handle PDF download via authenticated backend proxy (keeps JotForm API key server-side)
 		const handlePDFDownload = async (form_id: string, submission_id: string, rowIndex: number) => {
 			setDownloadingPDF(rowIndex);
 
-			const api_key = process.env.NEXT_PUBLIC_JOTFORM_API_KEY;
-			const pdfUrl = `https://www.jotform.com/server.php?action=getSubmissionPDF&sid=${submission_id}&formID=${form_id}&apikey=${api_key}`;
+			try {
+				const cleanFormId = String(form_id || '').trim();
+				const cleanSubmissionId = String(submission_id || '').trim();
+				if (!cleanFormId || !cleanSubmissionId) {
+					throw new Error('Missing form or submission ID');
+				}
 
-			const a = document.createElement("a");
-			a.href = pdfUrl;
-			a.download = "JotForm_Submission.pdf";
-			document.body.appendChild(a);
-			a.click();
-			document.body.removeChild(a);
+				const session = await getSession();
+				const token = session?.user?.backendTokens?.at;
+				const backendUrl = getBackendUrl();
+				const proxyUrl = `${backendUrl}/api/jotform/submission-pdf/${encodeURIComponent(cleanFormId)}/${encodeURIComponent(cleanSubmissionId)}`;
 
-			setTimeout(() => {
+				const response = await fetch(proxyUrl, {
+					method: 'GET',
+					credentials: 'include',
+					headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+				});
+
+				if (!response.ok) {
+					const errBody = await response.json().catch(() => null);
+					throw new Error(errBody?.message || `Failed to download PDF (HTTP ${response.status})`);
+				}
+
+				const pdfBlob = await response.blob();
+				const objectUrl = URL.createObjectURL(pdfBlob);
+
+				const a = document.createElement("a");
+				a.href = objectUrl;
+				a.download = `JotForm_Submission_${cleanSubmissionId}.pdf`;
+				document.body.appendChild(a);
+				a.click();
+				document.body.removeChild(a);
+
+				setTimeout(() => {
+					URL.revokeObjectURL(objectUrl);
+				}, 1000);
+
 				toast.success('PDF downloaded!', {
 					position: "bottom-right",
 					autoClose: 5000,
@@ -579,8 +605,21 @@ export const SendJotFormTemplateForm = ({ onSend }: { onSend: (url: string) => v
 					progress: undefined,
 					theme: "colored",
 				});
+			} catch (error: any) {
+				console.error('PDF download error:', error);
+				toast.error(error?.message || 'Failed to download PDF', {
+					position: "bottom-right",
+					autoClose: 5000,
+					hideProgressBar: false,
+					closeOnClick: false,
+					pauseOnHover: true,
+					draggable: true,
+					progress: undefined,
+					theme: "colored",
+				});
+			} finally {
 				setDownloadingPDF(null);
-			}, 2500);
+			}
 		};
 
 		const isFieldEditable = (fieldName: string) => {

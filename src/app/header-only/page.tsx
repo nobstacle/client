@@ -4,6 +4,7 @@ import { useEffect, useState, useRef } from 'react';
 import ClientHeader from "../dashboard/ClientHeader";
 import { SocketContextProvider } from '@/context/SocketContextProvider';
 import { CompanyContextProvider } from '@/context/CompanyProvider';
+import { isTrustedNobstacleOrigin } from '@/lib/trusted-origins';
 
 export default function HeaderOnlyPage() {
   const [mounted, setMounted] = useState(false);
@@ -22,17 +23,7 @@ export default function HeaderOnlyPage() {
   const verifiedParentOriginRef = useRef<string | null>(null);
 
   const isTrustedParentOrigin = (origin: string): boolean => {
-    if (!origin) return false;
-    if (origin === window.location.origin) return true;
-    if (origin === 'https://nobstacle.com' || origin === 'https://www.nobstacle.com') return true;
-    if (origin.startsWith('chrome-extension://')) return true;
-    if (
-      process.env.NODE_ENV !== 'production' &&
-      (origin.startsWith('http://localhost:') || origin.startsWith('http://127.0.0.1:'))
-    ) {
-      return true;
-    }
-    return false;
+    return isTrustedNobstacleOrigin(origin, typeof window !== 'undefined' ? window.location.origin : undefined);
   };
 
   // Function to check session

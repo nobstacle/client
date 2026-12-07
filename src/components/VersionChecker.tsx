@@ -6,6 +6,7 @@ import {
   BUILD_VERSION_KEY,
   purgeClientStateForDeploy,
 } from '../utils/deployClientPurge';
+import { isMicrophoneCaptureActive } from '../utils/microphoneManager';
 
 const VERSION_POLL_MS = 30_000;
 const ROUTE_CHECK_DEBOUNCE_MS = 2_000;
@@ -22,6 +23,9 @@ export function VersionChecker() {
 
   const checkVersion = useCallback(async (updateRegistration = false) => {
     if (isRefreshingRef.current) return;
+    // Never reload/purge while the microphone is requesting permission or recording
+    // (on kiosk/Neorcha iPads, permission sheets trigger blur -> focus events).
+    if (isMicrophoneCaptureActive()) return;
     if (checkInFlightRef.current) return checkInFlightRef.current;
 
     const run = (async () => {
@@ -49,6 +53,8 @@ export function VersionChecker() {
         }
 
         if (localBuildId !== serverBuildId) {
+          // Re-check right before purging so an active mic session is never killed
+          if (isMicrophoneCaptureActive()) return;
           isRefreshingRef.current = true;
           console.info(
             `[VersionChecker] New deployment ${serverBuildId} (was ${localBuildId}) — purging client storage and caches`,
@@ -89,10 +95,19 @@ export function VersionChecker() {
 
     checkVersion(true);
 
+    const isClientDisplay =
+      pathname === '/client' || pathname?.startsWith('/client/');
+
     const interval = window.setInterval(() => checkVersion(true), VERSION_POLL_MS);
-    const onFocus = () => checkVersion(true);
+    const onFocus = () => {
+      // On /client kiosks (e.g. Neorcha), native permission dialogs cause blur -> focus;
+      // avoid immediate reload checks on focus bounce (the 30s interval handles updates safely).
+      if (isClientDisplay || isMicrophoneCaptureActive()) return;
+      checkVersion(true);
+    };
     const onVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
+        if (isClientDisplay || isMicrophoneCaptureActive()) return;
         checkVersion(true);
       }
     };
@@ -105,7 +120,7 @@ export function VersionChecker() {
       window.removeEventListener('focus', onFocus);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [checkVersion]);
+  }, [checkVersion, pathname]);
 
   useEffect(() => {
     if (process.env.NODE_ENV === 'development') return;

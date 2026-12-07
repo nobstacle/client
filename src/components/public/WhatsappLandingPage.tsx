@@ -1,5 +1,7 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
 import Image from "next/image";
-import Link from "next/link";
 import { MdWhatsapp } from "react-icons/md";
 import {
   HiOutlineUsers,
@@ -13,6 +15,7 @@ import {
 } from "react-icons/hi2";
 import Header from "@/components/home/Header";
 import Footer from "@/components/home/Footer";
+import { ContactPopup, OPEN_CONTACT_POPUP_EVENT } from "@/components/public/ContactPopup";
 import "@/styles/home.css";
 
 const FEATURES = [
@@ -64,12 +67,29 @@ const FEATURES = [
 ];
 
 export function WhatsappLandingPage() {
+  const [contactOpen, setContactOpen] = useState(false);
+
+  const openContactPopup = useCallback(() => {
+    if (typeof window !== "undefined" && typeof (window as any).gtag === "function") {
+      (window as any).gtag("event", "conversion", {
+        send_to: "AW-17688003710/AbCdEfGhIjKLMn",
+      });
+    }
+    setContactOpen(true);
+  }, []);
+
+  useEffect(() => {
+    const handleOpen = () => setContactOpen(true);
+    window.addEventListener(OPEN_CONTACT_POPUP_EVENT, handleOpen);
+    return () => window.removeEventListener(OPEN_CONTACT_POPUP_EVENT, handleOpen);
+  }, []);
+
   return (
     <div
       className="min-h-dvh flex flex-col bg-[#f8fafc] text-slate-900 overflow-x-hidden"
       style={{ fontFamily: "var(--font-sans)" }}
     >
-      <Header theme="light" />
+      <Header theme="light" onBookDemoClick={openContactPopup} />
 
       <main className="flex-1">
         {/* ── Hero Section ──────────────────────────────────────────────────── */}
@@ -126,22 +146,24 @@ export function WhatsappLandingPage() {
 
               {/* Hero CTAs */}
               <div className="flex flex-col items-stretch justify-center gap-3 sm:flex-row sm:items-center sm:gap-4">
-                <Link
-                  href="/register"
+                <button
+                  type="button"
+                  onClick={openContactPopup}
                   style={{ color: "#ffffff" }}
-                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#00a884] px-7 py-3.5 text-base font-semibold text-white shadow-[0_12px_28px_-10px_rgba(0,168,132,0.7)] transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#008f72] hover:text-white focus:outline-none focus:ring-2 focus:ring-[#00a884]/40"
+                  className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl border-0 bg-[#00a884] px-7 py-3.5 text-base font-semibold text-white shadow-[0_12px_28px_-10px_rgba(0,168,132,0.7)] transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#008f72] hover:text-white focus:outline-none focus:ring-2 focus:ring-[#00a884]/40"
                 >
                   <span>Get Started</span>
                   <HiOutlineArrowRight className="h-4 w-4" aria-hidden="true" />
-                </Link>
-                <Link
-                  href="/#contact"
+                </button>
+                <button
+                  type="button"
+                  onClick={openContactPopup}
                   style={{ color: "#1e293b" }}
-                  className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-7 py-3.5 text-base font-semibold text-slate-800 shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:border-[#3b5998] hover:bg-slate-50 hover:text-[#3b5998] focus:outline-none focus:ring-2 focus:ring-[#3b5998]/30"
+                  className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-7 py-3.5 text-base font-semibold text-slate-800 shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:border-[#3b5998] hover:bg-slate-50 hover:text-[#3b5998] focus:outline-none focus:ring-2 focus:ring-[#3b5998]/30"
                 >
                   <HiOutlineCalendarDays className="h-4 w-4" aria-hidden="true" />
                   <span>Book a Demo</span>
-                </Link>
+                </button>
               </div>
             </div>
 
@@ -260,22 +282,24 @@ export function WhatsappLandingPage() {
                 </p>
 
                 <div className="flex flex-col items-stretch justify-center gap-3 sm:flex-row sm:items-center sm:gap-4">
-                  <Link
-                    href="/register"
+                  <button
+                    type="button"
+                    onClick={openContactPopup}
                     style={{ color: "#ffffff" }}
-                    className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#00a884] px-7 py-3.5 text-base font-semibold text-white shadow-[0_14px_30px_-10px_rgba(0,168,132,0.75)] transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#00bf96] hover:text-white focus:outline-none focus:ring-2 focus:ring-emerald-300/60"
+                    className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl border-0 bg-[#00a884] px-7 py-3.5 text-base font-semibold text-white shadow-[0_14px_30px_-10px_rgba(0,168,132,0.75)] transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#00bf96] hover:text-white focus:outline-none focus:ring-2 focus:ring-emerald-300/60"
                   >
                     <span>Get Started</span>
                     <HiOutlineArrowRight className="h-4 w-4" aria-hidden="true" />
-                  </Link>
-                  <Link
-                    href="/#contact"
+                  </button>
+                  <button
+                    type="button"
+                    onClick={openContactPopup}
                     style={{ color: "#ffffff" }}
-                    className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/30 bg-white/10 px-7 py-3.5 text-base font-semibold text-white backdrop-blur-xs transition-all duration-200 hover:-translate-y-0.5 hover:border-white/60 hover:bg-white/20 hover:text-white focus:outline-none focus:ring-2 focus:ring-white/40"
+                    className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-white/30 bg-white/10 px-7 py-3.5 text-base font-semibold text-white backdrop-blur-xs transition-all duration-200 hover:-translate-y-0.5 hover:border-white/60 hover:bg-white/20 hover:text-white focus:outline-none focus:ring-2 focus:ring-white/40"
                   >
                     <HiOutlineCalendarDays className="h-4 w-4" aria-hidden="true" />
                     <span>Book a Demo</span>
-                  </Link>
+                  </button>
                 </div>
               </div>
             </div>
@@ -283,7 +307,12 @@ export function WhatsappLandingPage() {
         </section>
       </main>
 
-      <Footer />
+      <Footer onBookDemoClick={openContactPopup} />
+
+      <ContactPopup
+        isOpen={contactOpen}
+        onClose={() => setContactOpen(false)}
+      />
     </div>
   );
 }

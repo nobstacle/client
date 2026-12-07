@@ -7,6 +7,7 @@ import { SessionContextProvider } from "../context/SessionContextProvider";
 import { ToastContainer, Bounce } from 'react-toastify';
 import { InstallPrompt } from "../components/pwa/InstallPrompt";
 import { VersionChecker } from "../components/VersionChecker";
+import { serializeJsonLd } from "../lib/trusted-origins";
 
 const inter = Inter({
   subsets: ['latin'],
@@ -201,15 +202,15 @@ function RootLayout({ children, session }: RootLayoutPropsI) {
         {/* JSON-LD Structured Data */}
         <script
           type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(organizationSchema) }}
+          dangerouslySetInnerHTML={{ __html: serializeJsonLd(organizationSchema) }}
         />
         <script
           type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(productSchema) }}
+          dangerouslySetInnerHTML={{ __html: serializeJsonLd(productSchema) }}
         />
         <script
           type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(faqSchema) }}
+          dangerouslySetInnerHTML={{ __html: serializeJsonLd(faqSchema) }}
         />
       </head>
 

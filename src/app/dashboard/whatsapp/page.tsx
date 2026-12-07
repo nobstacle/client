@@ -26,6 +26,7 @@ import { FaFileDownload } from "react-icons/fa";
 import dayjs, { Dayjs } from "dayjs";
 import { useSession } from "next-auth/react";
 import WhatsappInbox from "../../../components/pages/dashboard/Whatsapp/WhatsappInbox";
+import { isTrustedMetaOrigin } from "@/lib/trusted-origins";
 import {
     WHATSAPP_CONTACTS_SYNC_CHANNEL,
     WHATSAPP_CONTACTS_STORAGE_KEY,
@@ -1439,7 +1440,7 @@ export default function WhatsAppPage() {
         };
 
         const sessionInfoListener = (event: MessageEvent) => {
-            if (!event.origin?.includes("facebook.com") && !event.origin?.includes("fb.com")) return;
+            if (!isTrustedMetaOrigin(event.origin)) return;
             try {
                 const data = parseEmbeddedSignupMessage(event.data);
                 if (!data) return;

@@ -1,7 +1,20 @@
+'use client';
+
 import Link from 'next/link';
 import { FaLinkedin, FaFacebook, FaYoutube, FaInstagram } from 'react-icons/fa';
 
-export default function Footer() {
+interface FooterProps {
+  onBookDemoClick?: () => void;
+}
+
+export default function Footer({ onBookDemoClick }: FooterProps) {
+  const handleBookDemo = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    if (onBookDemoClick) {
+      e.preventDefault();
+      onBookDemoClick();
+    }
+  };
+
   return (
     <footer className="site-footer">
       <div className="container">
@@ -19,10 +32,10 @@ export default function Footer() {
           <div className="footer-col">
             <h4>Quick Links</h4>
             <ul>
-              <li><Link href="/whatsapp">WhatsApp</Link></li>
+              <li><Link href="/whatsapp">Whatsapp API</Link></li>
               <li><a href="/#features">Features</a></li>
               <li><a href="/blog">Blog</a></li>
-              <li><a href="/#contact">Book a Demo</a></li>
+              <li><a href="/#contact" onClick={handleBookDemo}>Book a Demo</a></li>
             </ul>
           </div>
           <div className="footer-col">

@@ -84,6 +84,17 @@ class TranslatedAudioPlayer {
         return;
       }
 
+      // In safe mode (/client, iOS/iPadOS, Neorcha WebView), do nothing on taps unless
+      // there is an actual blocked TTS item waiting to be played.
+      if (shouldUseSafeAudioPipeline()) {
+        if (this.pendingBlockedItem && !this.isPlaying) {
+          const pending = this.pendingBlockedItem;
+          this.setPendingBlockedItem(null);
+          this.enqueue(pending);
+        }
+        return;
+      }
+
       this.unlockAudio();
       if (this.pendingBlockedItem && !this.isPlaying) {
         const pending = this.pendingBlockedItem;
@@ -121,14 +132,11 @@ class TranslatedAudioPlayer {
       this.stopAll();
     } catch {}
 
-    // Pause HTMLAudioElement cleanly without triggering empty-src load() or InvalidStateError seek events
+    // Pause HTMLAudioElement cleanly without seeking on a revoked blob URL or triggering load()
     if (this.sharedAudio) {
       try {
         if (!this.sharedAudio.paused) {
           this.sharedAudio.pause();
-        }
-        if (this.sharedAudio.readyState > 0) {
-          this.sharedAudio.currentTime = 0;
         }
       } catch {}
     }
@@ -454,7 +462,15 @@ class TranslatedAudioPlayer {
       let timeoutId: ReturnType<typeof setTimeout> | null = null;
 
       try {
-        const audio = this.getOrCreateSharedAudio() || new Audio();
+        // In safe mode (/client, iOS/iPadOS, Neorcha WKWebView), use a fresh disposable
+        // HTMLAudioElement so no stale AVPlayerItem or revoked blob URL is retained across
+        // microphone captures.
+        const useDisposable = shouldUseSafeAudioPipeline();
+        const audio = useDisposable
+          ? new Audio()
+          : this.getOrCreateSharedAudio() || new Audio();
+        audio.preload = "auto";
+        (audio as any).playsInline = true;
         audio.volume = 1;
 
         // Convert base64 data URLs to Blob URLs for more reliable playback in embedded WebViews
@@ -484,6 +500,12 @@ class TranslatedAudioPlayer {
           audio.onabort = null;
           if (this.currentAudio === audio) {
             this.currentAudio = null;
+          }
+          if (useDisposable) {
+            try {
+              audio.pause();
+              audio.removeAttribute("src");
+            } catch {}
           }
           if (objectUrl) {
             try {

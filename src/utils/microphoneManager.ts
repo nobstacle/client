@@ -25,6 +25,19 @@ let activeStreamRef: MediaStream | null = null;
 let sharedAnalyserAudioCtx: AudioContext | null = null;
 let pendingAcquirePromise: Promise<MediaStream> | null = null;
 let pageHideAttached = false;
+let micCaptureActiveCount = 0;
+
+export function setMicrophoneCaptureActive(active: boolean): void {
+  if (active) {
+    micCaptureActiveCount += 1;
+  } else {
+    micCaptureActiveCount = Math.max(0, micCaptureActiveCount - 1);
+  }
+}
+
+export function isMicrophoneCaptureActive(): boolean {
+  return micCaptureActiveCount > 0 || Boolean(pendingAcquirePromise) || Boolean(getGlobalActiveStream());
+}
 
 function getGlobalCachedStream(): MediaStream | null {
   if (cachedStream) return cachedStream;

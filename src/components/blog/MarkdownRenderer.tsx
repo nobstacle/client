@@ -2,6 +2,7 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
+import { isSafeHrefUrl, isSafeImageUrl } from "@/lib/trusted-origins";
 
 interface MarkdownRendererProps {
   content: string;
@@ -395,10 +396,14 @@ function renderInline(text: string): React.ReactNode {
     // 1. Inline Image
     const imgMatch = part.match(/^!\[(.*?)\]\((.*?)\)$/);
     if (imgMatch) {
+      const imgSrc = imgMatch[2]?.trim();
+      if (!isSafeImageUrl(imgSrc)) {
+        return <span key={idx}>{imgMatch[1]}</span>;
+      }
       return (
         <img
           key={idx}
-          src={imgMatch[2]}
+          src={imgSrc}
           alt={imgMatch[1]}
           className="inline-block max-h-48 rounded-lg shadow-xs my-1"
           loading="lazy"
@@ -410,8 +415,11 @@ function renderInline(text: string): React.ReactNode {
     const linkMatch = part.match(/^\[(.*?)\]\((.*?)\)$/);
     if (linkMatch) {
       const linkText = linkMatch[1];
-      const linkUrl = linkMatch[2];
-      const isInternal = linkUrl.startsWith("/") || linkUrl.startsWith("#");
+      const linkUrl = linkMatch[2]?.trim();
+      if (!isSafeHrefUrl(linkUrl)) {
+        return <span key={idx}>{renderInline(linkText)}</span>;
+      }
+      const isInternal = (linkUrl.startsWith("/") && !linkUrl.startsWith("//")) || linkUrl.startsWith("#");
 
       if (isInternal) {
         return (
@@ -487,7 +495,7 @@ function renderInline(text: string): React.ReactNode {
 function BlogImage({ src, alt, title }: { src: string; alt: string; title?: string }) {
   const [hasError, setHasError] = useState(false);
 
-  if (hasError || !src) {
+  if (hasError || !src || !isSafeImageUrl(src)) {
     return (
       <div className="my-8 p-6 bg-slate-100 border border-slate-200 rounded-2xl text-center text-slate-400 text-sm">
         <span className="block text-2xl mb-1">🖼️</span>

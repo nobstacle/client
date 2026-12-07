@@ -131,6 +131,20 @@ export const SocketContextProvider = ({
   const lastJoinedStationRef = useRef<number | null>(null);
   const userRoleRef = useRef<string | undefined>(session.data?.user?.Roles?.[0]);
   const playedVoiceMessageIdsRef = useRef<Set<string | number>>(new Set());
+  const lastValidTokenRef = useRef<string | null>(null);
+
+  const rawSessionToken = session.data?.user?.backendTokens?.at || null;
+  if (rawSessionToken) {
+    lastValidTokenRef.current = rawSessionToken;
+  } else if (session.status === "unauthenticated") {
+    lastValidTokenRef.current = null;
+  }
+
+  // Keep the socket alive across transient NextAuth "loading" states (e.g.
+  // when a native mic permission sheet briefly shifts focus in Neorcha).
+  const activeSocketToken =
+    rawSessionToken ||
+    (session.status === "loading" ? lastValidTokenRef.current : null);
 
   useEffect(() => {
     userRoleRef.current = session.data?.user?.Roles?.[0];
@@ -138,13 +152,13 @@ export const SocketContextProvider = ({
 
   // Initialize the socket once a token is available, and clean it up when the token goes away (logout)
   useEffect(() => {
-    if (!session.data?.user.backendTokens.at) {
+    if (!activeSocketToken) {
       setSocketClient(undefined);
       setSocketConnected(false);
       return;
     }
 
-    const socketC = socket(session.data?.user.backendTokens.at);
+    const socketC = socket(activeSocketToken);
     setSocketClient(socketC);
     socketC.connect();
 
@@ -173,11 +187,11 @@ export const SocketContextProvider = ({
       socketC.removeAllListeners();
       socketC.disconnect();
     };
-  }, [!!session.data?.user.backendTokens.at]);
+  }, [Boolean(activeSocketToken)]);
 
   // Keep token up-to-date and reconnect if token changes/refreshes
   useEffect(() => {
-    const token = session.data?.user.backendTokens.at;
+    const token = activeSocketToken;
     if (socketClient && token) {
       socketClient.auth = { token };
       if (!socketClient.connected) {
@@ -185,7 +199,7 @@ export const SocketContextProvider = ({
         socketClient.connect();
       }
     }
-  }, [session.data?.user.backendTokens.at, socketClient]);
+  }, [activeSocketToken, socketClient]);
 
   // Handle visibility and focus changes (e.g. tablet waking up from sleep)
   useEffect(() => {
