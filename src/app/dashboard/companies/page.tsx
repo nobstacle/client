@@ -217,6 +217,7 @@ const CompaniesManagement: React.FC = () => {
             defaultLangCode: company.defaultLangCode || 'en',
             isTrial: hasTrial,
             trialDays: daysLeft,
+            accessRestrictionEnabled: Boolean(company.accessRestrictionEnabled),
             ...getFeatureAccessValues(company),
         });
 
@@ -239,6 +240,31 @@ const CompaniesManagement: React.FC = () => {
 
     const handleViewCompany = (company: Company) => {
         router.push(`/dashboard/companies/${company.id}`);
+    };
+
+    const handleDisableAccessRestriction = async (company: Company) => {
+        try {
+            const response = await fetch(`${API_URL}/company/${company.id}/access-policy`, {
+                method: 'PATCH',
+                credentials: 'include',
+                headers: {
+                    'Authorization': `Bearer ${session?.user?.backendTokens?.at}`,
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({ accessRestrictionEnabled: false }),
+            });
+
+            if (response.ok) {
+                message.success(`Disabled IP/Location access restriction for ${company.name}`);
+                fetchCompanies();
+            } else {
+                const err = await response.json().catch(() => ({}));
+                message.error(err?.message || 'Failed to update access restriction');
+            }
+        } catch (error) {
+            message.error('Error updating access restriction');
+            console.error(error);
+        }
     };
 
     const handleDeleteCompany = async (companyId: number) => {
@@ -284,6 +310,9 @@ const CompaniesManagement: React.FC = () => {
                 teamEnabled: values.teamEnabled ?? true,
                 isTrial: values.isTrial ?? false,
                 trialDays: values.trialDays ? Number(values.trialDays) : 30,
+                ...(modalMode === 'edit' && values.accessRestrictionEnabled !== undefined
+                    ? { accessRestrictionEnabled: Boolean(values.accessRestrictionEnabled) }
+                    : {}),
             };
 
             if (modalMode === 'create') {
@@ -452,11 +481,24 @@ const CompaniesManagement: React.FC = () => {
         {
             title: 'Access Policy',
             key: 'accessRestrictionEnabled',
-            width: 150,
+            width: 210,
             align: 'center',
             render: (_, record) =>
                 record.accessRestrictionEnabled ? (
-                    <Tag color="volcano">IP/Geo Restricted</Tag>
+                    <Space size={4}>
+                        <Tag color="volcano" style={{ marginInlineEnd: 0 }}>IP/Geo Restricted</Tag>
+                        <Popconfirm
+                            title={`Turn off IP/Location restriction for ${record.name}?`}
+                            description="Users in this company will immediately be able to log in from any network."
+                            onConfirm={() => handleDisableAccessRestriction(record)}
+                            okText="Turn Off"
+                            cancelText="Cancel"
+                        >
+                            <Button size="small" type="link" danger style={{ padding: '0 4px', height: 'auto' }}>
+                                Turn Off
+                            </Button>
+                        </Popconfirm>
+                    </Space>
                 ) : (
                     <Tag color="default">Open</Tag>
                 ),
@@ -791,6 +833,22 @@ const CompaniesManagement: React.FC = () => {
                                     <Checkbox> Team</Checkbox>
                                 </Form.Item>
                             </Col>
+                            {modalMode === 'edit' && (
+                                <Col xs={24}>
+                                    <Form.Item
+                                        name="accessRestrictionEnabled"
+                                        valuePropName="checked"
+                                        style={{ marginBottom: 0 }}
+                                    >
+                                        <Checkbox>
+                                            <span className="font-medium">IP / Location Access Restriction</span>
+                                            <span className="text-gray-500 text-xs ml-2">
+                                                Uncheck to immediately unlock users; configure IP/CIDR rules on Company Details
+                                            </span>
+                                        </Checkbox>
+                                    </Form.Item>
+                                </Col>
+                            )}
                         </Row>
                     </Card>
                 </Form>

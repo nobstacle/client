@@ -159,6 +159,21 @@ export const CompanyAccessPolicyCard: React.FC<{ companyId?: number }> = ({
     return null;
   }
 
+  const getIpv4Slash24 = (ip: string): string | null => {
+    const parts = ip.trim().split(".");
+    if (
+      parts.length === 4 &&
+      parts.every((p) => /^\d{1,3}$/.test(p) && Number(p) >= 0 && Number(p) <= 255)
+    ) {
+      return `${parts[0]}.${parts[1]}.${parts[2]}.0/24`;
+    }
+    return null;
+  };
+
+  const currentSubnet24 = currentClient.ip
+    ? getIpv4Slash24(currentClient.ip)
+    : null;
+
   const handleAddCurrentIp = () => {
     if (!currentClient.ip) {
       message.warning("Could not detect your current IP address.");
@@ -173,6 +188,22 @@ export const CompanyAccessPolicyCard: React.FC<{ companyId?: number }> = ({
       allowedIpRanges: [...existing, currentClient.ip],
     });
     message.success(`Added ${currentClient.ip} to allowed IPs.`);
+  };
+
+  const handleAddCurrentSubnet = () => {
+    if (!currentSubnet24) {
+      message.warning("Could not compute /24 subnet for your current IP.");
+      return;
+    }
+    const existing: string[] = form.getFieldValue("allowedIpRanges") || [];
+    if (existing.includes(currentSubnet24)) {
+      message.info(`Subnet ${currentSubnet24} is already in the allowlist.`);
+      return;
+    }
+    form.setFieldsValue({
+      allowedIpRanges: [...existing, currentSubnet24],
+    });
+    message.success(`Added subnet ${currentSubnet24} to allowed IPs.`);
   };
 
   const handleUseCurrentGps = async () => {
@@ -334,8 +365,19 @@ export const CompanyAccessPolicyCard: React.FC<{ companyId?: number }> = ({
                   onClick={handleAddCurrentIp}
                   style={{ padding: 0, height: "auto" }}
                 >
-                  Add to Allowed IPs
+                  Add IP
                 </Button>
+                {currentSubnet24 && (
+                  <Button
+                    size="small"
+                    type="link"
+                    icon={<PlusOutlined />}
+                    onClick={handleAddCurrentSubnet}
+                    style={{ padding: 0, height: "auto" }}
+                  >
+                    Add Subnet ({currentSubnet24})
+                  </Button>
+                )}
               </Space>
             }
           />
@@ -395,7 +437,7 @@ export const CompanyAccessPolicyCard: React.FC<{ companyId?: number }> = ({
                 <Form.Item
                   name="allowedIpRanges"
                   label="Allowed IP Addresses / CIDR Ranges"
-                  extra="Enter static IPv4/IPv6 addresses or CIDR blocks (e.g., 203.0.113.10 or 203.0.113.0/24) and press Enter."
+                  extra="Enter static IPv4/IPv6 addresses or CIDR blocks (e.g., 203.0.113.10 or 147.161.160.0/23). For corporate proxies like Zscaler or rotating networks, use a /24 or /23 subnet range instead of a single IP."
                 >
                   <Select
                     mode="tags"

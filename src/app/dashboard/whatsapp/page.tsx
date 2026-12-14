@@ -83,6 +83,11 @@ interface ContactImportResult {
     imported: number;
     skipped: number;
     errors: string[];
+    detectedColumns?: {
+        phone: string | null;
+        name: string | null;
+        email: string | null;
+    };
 }
 
 interface Template {
@@ -2030,7 +2035,10 @@ export default function WhatsAppPage() {
                     body: formData,
                 });
 
-                message.success(`Contact list created. Imported ${result.imported} contact${result.imported === 1 ? "" : "s"}.`);
+                const detectedSummary = result.detectedColumns?.phone
+                    ? ` (Detected phone column: ${result.detectedColumns.phone})`
+                    : "";
+                message.success(`Contact list created. Imported ${result.imported} contact${result.imported === 1 ? "" : "s"}${detectedSummary}.`);
 
                 if (result.errors.length || result.skipped) {
                     Modal.info({
@@ -4369,7 +4377,7 @@ export default function WhatsAppPage() {
                                         <p className="text-4xl mb-2">📂</p>
                                         <p className="font-medium">Click or drag a contact file here</p>
                                         <p className="text-gray-400 text-xs">Supports .csv, .txt, .tsv, .xlsx, .docx · Max 10MB</p>
-                                        <p className="text-gray-400 text-xs">Headers should include name, phone, email. Comma, pipe, tab, and semicolon separated text files are supported.</p>
+                                        <p className="text-gray-400 text-xs">Smart auto-detection recognizes phone, mobile, tel, WhatsApp, guest name, split first/last names, and email columns—even with custom or non-English headers.</p>
                                     </Dragger>
                                 </Form.Item>
                             )}
