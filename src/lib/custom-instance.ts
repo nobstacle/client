@@ -2,8 +2,13 @@ import Axios, { AxiosError, AxiosRequestConfig } from "axios";
 import { getSession } from "next-auth/react";
 import {
   getGeoHeadersIfAvailable,
+  installGlobalAccessRestrictionInterceptors,
   notifyAccessRestricted,
 } from "./access-restriction";
+
+if (typeof window !== "undefined") {
+  installGlobalAccessRestrictionInterceptors();
+}
 
 export const AXIOS_INSTANCE = Axios.create({
   baseURL: process.env.NEXT_PUBLIC_BACKEND_URL,

@@ -4,7 +4,7 @@ import { useSearchParams } from "next/navigation";
 import React, {  createContext, useContext, useEffect, useState, useCallback, useRef  } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Socket } from "socket.io-client";
-import socket from "../lib/socket/init";
+import socket, { buildSocketAuth } from "../lib/socket/init";
 import {
   CleanMessagesPayloadType,
   ReceivedMessageContent,
@@ -31,8 +31,16 @@ import {
   STATION_CHANGED_EVENT,
 } from "../utils/station";
 import { translatedAudioPlayer } from "../utils/audioPlayer";
-import { notifyAccessRestricted } from "../lib/access-restriction";
+import {
+  GEO_COORDS_UPDATED_EVENT,
+  installGlobalAccessRestrictionInterceptors,
+  notifyAccessRestricted,
+} from "../lib/access-restriction";
 import { AccessRestrictedBanner } from "../components/security/AccessRestrictedBanner";
+
+if (typeof window !== "undefined") {
+  installGlobalAccessRestrictionInterceptors();
+}
 
 // Add document-related types
 export interface SendDocumentPayloadType {
@@ -134,6 +142,7 @@ export const SocketContextProvider = ({
   const userRoleRef = useRef<string | undefined>(session.data?.user?.Roles?.[0]);
   const playedVoiceMessageIdsRef = useRef<Set<string | number>>(new Set());
   const lastValidTokenRef = useRef<string | null>(null);
+  const accessRestrictedRef = useRef<boolean>(false);
 
   const rawSessionToken = session.data?.user?.backendTokens?.at || null;
   if (rawSessionToken) {
@@ -165,6 +174,7 @@ export const SocketContextProvider = ({
     socketC.connect();
 
     socketC.on("connect", () => {
+      accessRestrictedRef.current = false;
       setSocketConnected(true);
       const station = resolveActiveStation({
         searchParams: params,
@@ -178,6 +188,7 @@ export const SocketContextProvider = ({
     });
 
     socketC.on("accessRestricted", (payload: any) => {
+      accessRestrictedRef.current = true;
       setSocketConnected(false);
       notifyAccessRestricted({
         message: payload?.message,
@@ -188,8 +199,10 @@ export const SocketContextProvider = ({
 
     socketC.on("disconnect", (reason) => {
       setSocketConnected(false);
-      // Auto reconnect unless server explicitly closed it
-      if (reason === "io server disconnect") {
+      // Do not tight-loop reconnect when the server intentionally blocked access
+      // (user must share GPS or switch to an allowed network first).
+      if (reason === "io server disconnect" && !accessRestrictedRef.current) {
+        socketC.auth = buildSocketAuth(lastValidTokenRef.current || activeSocketToken);
         socketC.connect();
       }
     });
@@ -200,31 +213,61 @@ export const SocketContextProvider = ({
     };
   }, [Boolean(activeSocketToken)]);
 
-  // Keep token up-to-date and reconnect if token changes/refreshes
+  // Keep token (and cached GPS coords) up-to-date and reconnect if token changes/refreshes
   useEffect(() => {
     const token = activeSocketToken;
     if (socketClient && token) {
-      socketClient.auth = { token };
-      if (!socketClient.connected) {
+      socketClient.auth = buildSocketAuth(token);
+      if (!socketClient.connected && !accessRestrictedRef.current) {
         console.log("🔌 Reconnecting socket with updated token...");
         socketClient.connect();
       }
     }
   }, [activeSocketToken, socketClient]);
 
+  // When GPS coordinates are captured/updated, refresh socket auth and reconnect immediately
+  useEffect(() => {
+    if (!socketClient) return;
+    const handleGeoUpdated = () => {
+      const token = lastValidTokenRef.current || activeSocketToken;
+      if (!token) return;
+      accessRestrictedRef.current = false;
+      socketClient.auth = buildSocketAuth(token);
+      if (!socketClient.connected) {
+        socketClient.connect();
+      }
+    };
+    window.addEventListener(GEO_COORDS_UPDATED_EVENT, handleGeoUpdated);
+    return () => {
+      window.removeEventListener(GEO_COORDS_UPDATED_EVENT, handleGeoUpdated);
+    };
+  }, [socketClient, activeSocketToken]);
+
   // Handle visibility and focus changes (e.g. tablet waking up from sleep)
   useEffect(() => {
     if (!socketClient) return;
 
     const handleVisibilityChange = () => {
-      if (document.visibilityState === "visible" && !socketClient.connected) {
+      if (
+        document.visibilityState === "visible" &&
+        !socketClient.connected &&
+        !accessRestrictedRef.current
+      ) {
+        const token = lastValidTokenRef.current || activeSocketToken;
+        if (token) {
+          socketClient.auth = buildSocketAuth(token);
+        }
         console.log("🔌 Visibility change to visible, reconnecting socket...");
         socketClient.connect();
       }
     };
 
     const handleFocus = () => {
-      if (!socketClient.connected) {
+      if (!socketClient.connected && !accessRestrictedRef.current) {
+        const token = lastValidTokenRef.current || activeSocketToken;
+        if (token) {
+          socketClient.auth = buildSocketAuth(token);
+        }
         console.log("🔌 Window focused, reconnecting socket...");
         socketClient.connect();
       }

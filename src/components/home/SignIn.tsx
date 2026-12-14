@@ -81,12 +81,17 @@ export default function SignInModal({ isOpen, onClose }: SignInModalProps) {
       redirect: false,
     });
 
-    // If the company requires GPS geofence verification, automatically request browser
-    // location once and immediately retry sign-in with the captured coordinates.
-    if (
-      result?.error &&
-      normalizeSignInError(result.error).toLowerCase().includes("location permission (gps)")
-    ) {
+    // If the company requires GPS geofence verification (location_only, ip_and_location,
+    // or ip_or_location when outside IP list), automatically request browser location once
+    // and immediately retry sign-in with the captured coordinates.
+    const initialErrLower = result?.error
+      ? normalizeSignInError(result.error).toLowerCase()
+      : "";
+    const shouldPromptGpsOnSignIn =
+      initialErrLower.includes("location permission (gps)") ||
+      (!existingCoords && initialErrLower.includes("neither ip"));
+
+    if (shouldPromptGpsOnSignIn) {
       try {
         const coords = await requestBrowserGeoCoords();
         result = await signIn("credentials", {
