@@ -132,7 +132,7 @@ export const CompanyAccessPolicyCard: React.FC<{ companyId?: number }> = ({
           geofenceLat: res.policy.geofenceLat,
           geofenceLng: res.policy.geofenceLng,
           geofenceRadiusMeters: res.policy.geofenceRadiusMeters,
-          restrictGuestPairing: res.policy.restrictGuestPairing ?? true,
+          restrictGuestPairing: res.policy.restrictGuestPairing ?? false,
           restrictPublicForms: res.policy.restrictPublicForms ?? false,
           shortLivedMediaUrls: res.policy.shortLivedMediaUrls ?? true,
         });
@@ -337,9 +337,11 @@ export const CompanyAccessPolicyCard: React.FC<{ companyId?: number }> = ({
         </div>
 
         <Text type="secondary" style={{ fontSize: 13 }}>
-          Limit logins, PC–iPad pairing, messages, contacts, forms, chat
-          history, handover notes, documents, and displayed images to approved
-          hotel/office IP addresses or locations. Super Admins always bypass
+          Restrict <strong>Admin &amp; Staff</strong> dashboard accounts
+          (WhatsApp contacts, forms, chat history, handover notes, reminders,
+          information, and documents) to approved hotel/office IP addresses or
+          locations. iPad / Client screens on Guest Wi-Fi stay connected
+          automatically unless opted in below. Super Admins always bypass
           restrictions for recovery.
         </Text>
 
@@ -392,7 +394,7 @@ export const CompanyAccessPolicyCard: React.FC<{ companyId?: number }> = ({
             accessRestrictionMode: "ip_only",
             allowedIpRanges: [],
             allowedCountries: [],
-            restrictGuestPairing: true,
+            restrictGuestPairing: false,
             restrictPublicForms: false,
             shortLivedMediaUrls: true,
           }}
@@ -548,7 +550,7 @@ export const CompanyAccessPolicyCard: React.FC<{ companyId?: number }> = ({
                   style={{ marginBottom: 0 }}
                 >
                   <Checkbox>
-                    Apply restriction to paired iPads &amp; guest sessions
+                    Also restrict iPad / Client accounts (User role &amp; paired guest iPads) — leave unchecked if iPads run on Guest Wi-Fi
                   </Checkbox>
                 </Form.Item>
                 <Form.Item
