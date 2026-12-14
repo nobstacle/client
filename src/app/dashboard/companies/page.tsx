@@ -57,6 +57,8 @@ interface Company {
     formsEnabled?: boolean;
     whatsappEnabled?: boolean;
     teamEnabled?: boolean;
+    accessRestrictionEnabled?: boolean;
+    accessRestrictionMode?: string;
     trialStartedAt?: string | null;
     trialEndsAt?: string | null;
     createdAt?: string;
@@ -446,6 +448,18 @@ const CompaniesManagement: React.FC = () => {
                 }
                 return <Tag color="red">Trial Expired</Tag>;
             },
+        },
+        {
+            title: 'Access Policy',
+            key: 'accessRestrictionEnabled',
+            width: 150,
+            align: 'center',
+            render: (_, record) =>
+                record.accessRestrictionEnabled ? (
+                    <Tag color="volcano">IP/Geo Restricted</Tag>
+                ) : (
+                    <Tag color="default">Open</Tag>
+                ),
         },
         {
             title: 'Actions',

@@ -1,5 +1,9 @@
 import Axios, { AxiosError, AxiosRequestConfig } from "axios";
 import { getSession } from "next-auth/react";
+import {
+  getGeoHeadersIfAvailable,
+  notifyAccessRestricted,
+} from "./access-restriction";
 
 export const AXIOS_INSTANCE = Axios.create({
   baseURL: process.env.NEXT_PUBLIC_BACKEND_URL,
@@ -83,6 +87,7 @@ export const nobstacleBackendApiInstance = async <T>(
   }
 
   const mergedHeaders: Record<string, any> = {
+    ...getGeoHeadersIfAvailable(),
     ...(config.headers as Record<string, any> | undefined),
     ...(options?.headers as Record<string, any> | undefined),
   };
@@ -113,6 +118,16 @@ export const nobstacleBackendApiInstance = async <T>(
       // Immediately evict cached session on 401 to prevent stale token reuse on shared reception desks
       if (err?.response?.status === 401) {
         invalidateSessionCache();
+      }
+      if (
+        err?.response?.status === 403 &&
+        err?.response?.data?.code === "ACCESS_RESTRICTED"
+      ) {
+        notifyAccessRestricted({
+          message: err.response.data.message,
+          requireGps: Boolean(err.response.data.requireGps),
+          detectedIp: err.response.data.detectedIp,
+        });
       }
       throw err;
     });

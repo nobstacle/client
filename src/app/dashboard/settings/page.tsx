@@ -7,6 +7,7 @@ import { UpdateCompanyUsers } from "../../../components/pages/dashboard/Settings
 import { TemplateMergerForm } from "../../../components/pages/dashboard/Settings/SurveyHeaderText";
 import { SurveyEmoticonForm } from "../../../components/pages/dashboard/Settings/SurveyEmoticonForm";
 import { DefaultFormShortcut } from "../../../components/pages/dashboard/Settings/DefaultForm";
+import { CompanyAccessPolicyCard } from "../../../components/pages/dashboard/Settings/CompanyAccessPolicyCard";
 import { useHasHydrated } from "../../../hooks/useHydrated";
 
 export default function SettingsPage() {
@@ -149,6 +150,18 @@ export default function SettingsPage() {
                 }}
               >
                 <DefaultFormShortcut />
+              </Card>
+            </Col>
+
+            <Col xs={24}>
+              <Card
+                bordered
+                style={{
+                  borderRadius: "8px",
+                  boxShadow: "0 2px 8px rgba(0,0,0,0.1)",
+                }}
+              >
+                <CompanyAccessPolicyCard />
               </Card>
             </Col>
           </Row>

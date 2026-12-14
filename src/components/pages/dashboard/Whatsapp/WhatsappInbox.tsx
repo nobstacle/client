@@ -51,6 +51,10 @@ import { BsCheck2, BsCheck2All, BsReply } from "react-icons/bs";
 import dayjs from "dayjs";
 import relativeTime from "dayjs/plugin/relativeTime";
 import whatsappChatBg from "../../../../../public/whatsapp-chat-bg.jpg";
+import {
+    getGeoHeadersIfAvailable,
+    notifyAccessRestricted,
+} from "../../../../lib/access-restriction";
 
 dayjs.extend(relativeTime);
 
@@ -256,16 +260,92 @@ const detectMediaKindFromUrl = (url?: string | null): "image" | "video" | "audio
     if (!url) return "document";
     try {
         const cleanPath = new URL(url, "http://localhost").pathname.toLowerCase();
-        if (/\.(jpe?g|png|gif|webp|bmp|svg)$/.test(cleanPath)) return "image";
+        if (/\.(jpe?g|png|gif|webp|bmp|svg|avif)$/.test(cleanPath)) return "image";
         if (/\.(mp4|webm|mov|m4v|3gp)$/.test(cleanPath)) return "video";
         if (/\.(mp3|wav|ogg|m4a|aac|opus)$/.test(cleanPath)) return "audio";
     } catch {
         const lower = url.toLowerCase();
-        if (/\.(jpe?g|png|gif|webp)(\?|$)/.test(lower)) return "image";
+        if (/\.(jpe?g|png|gif|webp|avif)(\?|$)/.test(lower)) return "image";
         if (/\.(mp4|webm|mov)(\?|$)/.test(lower)) return "video";
         if (/\.(mp3|wav|ogg|m4a)(\?|$)/.test(lower)) return "audio";
     }
     return "document";
+};
+
+const WhatsAppChatImage: React.FC<{
+    src: string;
+    alt?: string;
+    onRetry?: () => void;
+}> = ({ src, alt = "WhatsApp Attachment", onRetry }) => {
+    const [hasError, setHasError] = useState(false);
+
+    useEffect(() => {
+        setHasError(false);
+    }, [src]);
+
+    if (hasError) {
+        return (
+            <div className="flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-lg bg-black/5 border border-black/10 text-[#54656f] min-w-[180px] max-w-full">
+                <div className="flex items-center gap-2 min-w-0">
+                    <PictureOutlined className="text-base text-[#8696a0] flex-shrink-0" />
+                    <span className="text-xs font-medium truncate">Image unavailable</span>
+                </div>
+                {onRetry && (
+                    <button
+                        type="button"
+                        onClick={() => {
+                            setHasError(false);
+                            onRetry();
+                        }}
+                        className="inline-flex items-center gap-1 text-[11px] font-medium text-[#008069] hover:text-[#00a884] bg-white/80 hover:bg-white px-2 py-0.5 rounded border border-black/10 cursor-pointer flex-shrink-0"
+                    >
+                        <SyncOutlined className="text-[10px]" />
+                        Retry
+                    </button>
+                )}
+            </div>
+        );
+    }
+
+    return (
+        <Image
+            src={src}
+            alt={alt}
+            className="max-h-64 max-w-full object-cover rounded-lg"
+            onError={() => setHasError(true)}
+        />
+    );
+};
+
+const WhatsAppThumbnailImage: React.FC<{
+    src: string;
+    alt: string;
+}> = ({ src, alt }) => {
+    const [hasError, setHasError] = useState(false);
+
+    useEffect(() => {
+        setHasError(false);
+    }, [src]);
+
+    if (hasError) {
+        return (
+            <div
+                aria-label={alt}
+                className="w-10 h-10 rounded bg-black/5 flex items-center justify-center text-[#667781] flex-shrink-0"
+            >
+                <PictureOutlined className="text-sm" />
+            </div>
+        );
+    }
+
+    return (
+        <img
+            src={src}
+            alt={alt}
+            onError={() => setHasError(true)}
+            className="w-10 h-10 rounded object-cover flex-shrink-0"
+        />
+    );
 };
 
 const getAttachmentDisplayLabel = (content?: string | null, messageType?: string | null): string => {
@@ -395,6 +475,7 @@ export const WhatsappInbox: React.FC<WhatsappInboxProps> = ({
             const hasBody = options.body !== undefined && options.body !== null;
             const headers: Record<string, string> = {
                 Authorization: `Bearer ${token}`,
+                ...getGeoHeadersIfAvailable(),
                 ...(hasBody ? { "Content-Type": "application/json" } : {}),
                 ...((options.headers as Record<string, string>) || {}),
             };
@@ -406,6 +487,13 @@ export const WhatsappInbox: React.FC<WhatsappInboxProps> = ({
 
             if (!response.ok) {
                 const data = await response.json().catch(() => ({}));
+                if (response.status === 403 && data?.code === "ACCESS_RESTRICTED") {
+                    notifyAccessRestricted({
+                        message: data.message,
+                        requireGps: Boolean(data.requireGps),
+                        detectedIp: data.detectedIp,
+                    });
+                }
                 const err = data?.message || `Request failed with status ${response.status}`;
                 throw new Error(Array.isArray(err) ? err.join(", ") : err);
             }
@@ -2170,10 +2258,9 @@ export const WhatsappInbox: React.FC<WhatsappInboxProps> = ({
                                                         </div>
                                                     </div>
                                                     {quotedMediaKind === "image" && m.replyTo.mediaUrl && (
-                                                        <img
+                                                        <WhatsAppThumbnailImage
                                                             src={m.replyTo.mediaUrl}
                                                             alt="Quoted attachment"
-                                                            className="w-10 h-10 rounded object-cover flex-shrink-0"
                                                         />
                                                     )}
                                                 </div>
@@ -2183,11 +2270,14 @@ export const WhatsappInbox: React.FC<WhatsappInboxProps> = ({
                                             {m.mediaUrl && (
                                                 <div className="mb-1.5 rounded-lg overflow-hidden max-w-full min-w-0">
                                                     {effectiveMediaType === "image" ? (
-                                                        <Image
+                                                        <WhatsAppChatImage
                                                             src={m.mediaUrl}
                                                             alt="WhatsApp Attachment"
-                                                            className="max-h-64 max-w-full object-cover rounded-lg"
-                                                            fallback="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='100' height='100' fill='%23cccccc'><rect width='100' height='100'/></svg>"
+                                                            onRetry={
+                                                                activeConversationId
+                                                                    ? () => loadMessages(activeConversationId, true)
+                                                                    : undefined
+                                                            }
                                                         />
                                                     ) : effectiveMediaType === "video" ? (
                                                         <video
@@ -2350,10 +2440,9 @@ export const WhatsappInbox: React.FC<WhatsappInboxProps> = ({
                                     {replyingToMessage.mediaUrl &&
                                         (replyingToMessage.messageType === "image" ||
                                             detectMediaKindFromUrl(replyingToMessage.mediaUrl) === "image") && (
-                                            <img
+                                            <WhatsAppThumbnailImage
                                                 src={replyingToMessage.mediaUrl}
                                                 alt="Reply target"
-                                                className="w-10 h-10 object-cover rounded flex-shrink-0"
                                             />
                                         )}
                                 </div>

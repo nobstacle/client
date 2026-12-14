@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { encode } from "next-auth/jwt";
 import { buildSessionCookie } from "../../../../lib/session-cookies";
+import { buildSignedProxyClientHeaders } from "../../../../lib/signed-proxy-headers";
 
 export async function GET(req: NextRequest) {
   const { searchParams } = req.nextUrl;
@@ -26,12 +27,21 @@ export async function GET(req: NextRequest) {
   const encodedTokenParam = encodeURIComponent(safeToken);
 
   try {
+    const proxyHeaders = buildSignedProxyClientHeaders(req.headers);
+
     // ── Step 1: Validate pairing token ──────────────────────────────────────
     const validateUrl = `${backendUrl}/api/v1/pairing/validate/${encodedTokenParam}`;
-    const validateRes = await fetch(validateUrl, { cache: "no-store" });
+    const validateRes = await fetch(validateUrl, {
+      cache: "no-store",
+      headers: proxyHeaders,
+    });
 
     if (!validateRes.ok) {
       console.error("[PairingLogin] Step 1 failed:", validateRes.status);
+      if (validateRes.status === 403) {
+        const body = await validateRes.json().catch(() => ({}));
+        return renderAccessRestrictedHtml(body?.message, body?.detectedIp);
+      }
       return redirectWithError(req, "pairing_expired");
     }
 
@@ -48,7 +58,7 @@ export async function GET(req: NextRequest) {
 
     const guestTokenRes = await fetch(guestTokenUrl, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...proxyHeaders },
       // Send explicit empty object — Fastify rejects Content-Type: application/json
       // with no body (FST_ERR_CTP_EMPTY_JSON_BODY)
       body: JSON.stringify({}),
@@ -57,6 +67,10 @@ export async function GET(req: NextRequest) {
 
     if (!guestTokenRes.ok) {
       console.error("[PairingLogin] Step 2 failed:", guestTokenRes.status);
+      if (guestTokenRes.status === 403) {
+        const body = await guestTokenRes.json().catch(() => ({}));
+        return renderAccessRestrictedHtml(body?.message, body?.detectedIp);
+      }
       return redirectWithError(req, "pairing_failed");
     }
 
@@ -164,6 +178,71 @@ export async function GET(req: NextRequest) {
     console.error("[PairingLogin] Stack:", err?.stack);
     return redirectWithError(req, "pairing_error");
   }
+}
+
+function escapeHtml(raw: string): string {
+  return String(raw || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function renderAccessRestrictedHtml(reason?: string, detectedIp?: string): NextResponse {
+  const safeReason = escapeHtml(
+    reason || "This pairing session is restricted to the hotel's authorized network or location.",
+  );
+  const safeIp = detectedIp ? escapeHtml(detectedIp) : "";
+  const html = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Access Restricted</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      background: #f3f4f6;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      color: #1f2937;
+    }
+    .card {
+      background: #ffffff;
+      max-width: 440px;
+      width: 100%;
+      padding: 28px;
+      border-radius: 12px;
+      box-shadow: 0 4px 16px rgba(0,0,0,0.08);
+      text-align: center;
+    }
+    h1 { font-size: 20px; color: #b91c1c; margin-bottom: 12px; }
+    p { font-size: 14px; color: #4b5563; line-height: 1.55; margin-bottom: 12px; }
+    code { background: #f3f4f6; padding: 2px 6px; border-radius: 4px; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Access Restricted</h1>
+    <p>${safeReason}</p>
+    ${safeIp ? `<p>Detected IP: <code>${safeIp}</code></p>` : ""}
+    <p>Please connect this device to the authorized hotel Wi-Fi or contact reception.</p>
+  </div>
+</body>
+</html>`;
+
+  return new NextResponse(html, {
+    status: 403,
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "no-store, no-cache, must-revalidate",
+    },
+  });
 }
 
 function redirectWithError(req: NextRequest, errorCode: string): NextResponse {

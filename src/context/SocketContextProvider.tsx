@@ -31,6 +31,8 @@ import {
   STATION_CHANGED_EVENT,
 } from "../utils/station";
 import { translatedAudioPlayer } from "../utils/audioPlayer";
+import { notifyAccessRestricted } from "../lib/access-restriction";
+import { AccessRestrictedBanner } from "../components/security/AccessRestrictedBanner";
 
 // Add document-related types
 export interface SendDocumentPayloadType {
@@ -173,6 +175,15 @@ export const SocketContextProvider = ({
       socketC.emit("join-chat", { station });
       lastJoinedStationRef.current = station;
       activateStation(station);
+    });
+
+    socketC.on("accessRestricted", (payload: any) => {
+      setSocketConnected(false);
+      notifyAccessRestricted({
+        message: payload?.message,
+        requireGps: Boolean(payload?.requireGps),
+        detectedIp: payload?.detectedIp,
+      });
     });
 
     socketC.on("disconnect", (reason) => {
@@ -958,6 +969,7 @@ const onDataSubmitted = (data: any) => {
       }}
     >
       {children}
+      <AccessRestrictedBanner />
     </SocketContext.Provider>
   );
 };

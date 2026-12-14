@@ -1,6 +1,7 @@
 "use client";
 import React, { useCallback, useState, useEffect } from "react";
 import { useParams, useRouter } from "next/navigation";
+import { CompanyAccessPolicyCard } from "../../../../components/pages/dashboard/Settings/CompanyAccessPolicyCard";
 import {
     Card,
     message,
@@ -401,6 +402,10 @@ const CompanyDetailsPage: React.FC = () => {
                                         </Tag>
                                     ))}
                                 </Space>
+                            </Card>
+
+                            <Card size="small" style={{ marginTop: 16 }}>
+                                <CompanyAccessPolicyCard companyId={company.id} />
                             </Card>
                         </Card>
                     </Col>

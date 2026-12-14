@@ -3,11 +3,12 @@
 import { useParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { isSafeIframeUrl } from '@/lib/trusted-origins';
+import { getGeoHeadersIfAvailable } from '@/lib/access-restriction';
 
 const FormByUUID = () => {
   const { uuid } = useParams();
   const [error, setError] = useState<string | null>(null);
-  const [expiredReason, setExpiredReason] = useState<'submitted' | 'expired' | null>(null);
+  const [expiredReason, setExpiredReason] = useState<'submitted' | 'expired' | 'restricted' | null>(null);
   const [formUrl, setFormUrl] = useState<string | null>(null);
 
   useEffect(() => {
@@ -15,9 +16,18 @@ const FormByUUID = () => {
 
     const controller = new AbortController();
     const baseUrl = process.env.NEXT_PUBLIC_BACKEND_URL;
-    fetch(`${baseUrl}/api/jotform/prefill/${encodeURIComponent(uuid)}`, { signal: controller.signal })
+    fetch(`${baseUrl}/api/jotform/prefill/${encodeURIComponent(uuid)}`, {
+      signal: controller.signal,
+      headers: getGeoHeadersIfAvailable(),
+    })
       .then(async (res) => {
         const body = await res.json().catch(() => ({}));
+        if (res.status === 403 && body?.code === 'ACCESS_RESTRICTED') {
+          setFormUrl(null);
+          setExpiredReason('restricted');
+          setError(body?.message || 'This form is restricted to the hotel network or location.');
+          return null;
+        }
         if (res.status === 410 || body?.expired) {
           setFormUrl(null);
           setExpiredReason(body?.reason === 'submitted' ? 'submitted' : 'expired');
@@ -65,12 +75,18 @@ const FormByUUID = () => {
           }}
         >
           <h2 style={{ fontSize: '22px', fontWeight: 600, marginBottom: '10px' }}>
-            {expiredReason === 'submitted' ? 'Form Already Submitted' : 'Form Link Expired'}
+            {expiredReason === 'submitted'
+              ? 'Form Already Submitted'
+              : expiredReason === 'restricted'
+                ? 'Access Restricted'
+                : 'Form Link Expired'}
           </h2>
           <p style={{ fontSize: '15px', color: '#4b5563', maxWidth: '420px', lineHeight: 1.5 }}>
             {expiredReason === 'submitted'
               ? 'Thank you — this form has already been completed. For your privacy, the link is automatically closed after submission.'
-              : 'This form link has expired for your privacy. Please ask reception to send you a fresh link.'}
+              : expiredReason === 'restricted'
+                ? (error || 'This form can only be accessed from the authorized hotel network or location. Please connect to the property Wi-Fi or contact reception.')
+                : 'This form link has expired for your privacy. Please ask reception to send you a fresh link.'}
           </p>
         </div>
       ) : error ? (

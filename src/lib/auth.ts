@@ -1,6 +1,7 @@
 import type { AuthOptions } from "next-auth";
 import CredentialsProvider from "next-auth/providers/credentials";
 import Axios from "axios";
+import { buildSignedProxyClientHeaders } from "./signed-proxy-headers";
 
 /**
  * Direct axios instance for server-side token refresh ONLY.
@@ -63,7 +64,7 @@ export const authOptions: AuthOptions = {
         email: { label: "Email", type: "text" },
         password: { label: "Password", type: "password" },
       },
-      async authorize(credentials) {
+      async authorize(credentials, req) {
         if (typeof credentials === "undefined") {
           return null;
         }
@@ -73,13 +74,19 @@ export const authOptions: AuthOptions = {
             throw new Error('Backend URL is not configured');
           }
 
+          const proxyHeaders = buildSignedProxyClientHeaders(req?.headers as any);
+
           // Do not use the generated API client here: it calls getSession(),
           // which recursively invokes NextAuth while this credentials session
           // is still being established.
-          const { data: res } = await refreshAxios.post('/api/v1/iam/auth/signin', {
-            emailOrUsername: credentials.email,
-            password: credentials.password,
-          });
+          const { data: res } = await refreshAxios.post(
+            '/api/v1/iam/auth/signin',
+            {
+              emailOrUsername: credentials.email,
+              password: credentials.password,
+            },
+            Object.keys(proxyHeaders).length > 0 ? { headers: proxyHeaders } : undefined,
+          );
 
           if (typeof res !== "undefined") {
             return res as any;

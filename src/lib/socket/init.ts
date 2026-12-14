@@ -1,9 +1,14 @@
 import io from "socket.io-client";
+import { getCachedClientCoords } from "../access-restriction";
 
-const socket = (token: string) =>
-  io(process.env.NEXT_PUBLIC_BACKEND_URL ?? "", {
+const socket = (token: string) => {
+  const coords = getCachedClientCoords();
+  return io(process.env.NEXT_PUBLIC_BACKEND_URL ?? "", {
     withCredentials: true,
-    auth: { token },
+    auth: {
+      token,
+      ...(coords ? { lat: coords.lat, lng: coords.lng } : {}),
+    },
     reconnection: true,
     reconnectionAttempts: Infinity,
     reconnectionDelay: 500,
@@ -11,5 +16,6 @@ const socket = (token: string) =>
     timeout: 15000,
     transports: ['websocket', 'polling'],
   });
+};
 
 export default socket;
