@@ -6,6 +6,10 @@ import React, {  useState, useEffect  } from "react";
 import Link from "next/link";
 import { signIn, useSession } from "next-auth/react";
 import { Modal } from "antd";
+import {
+  getCachedClientCoords,
+  requestBrowserGeoCoords,
+} from "../../lib/access-restriction";
 interface SignInModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -67,11 +71,40 @@ export default function SignInModal({ isOpen, onClose }: SignInModalProps) {
     setLoading(true);
     setError("");
 
-    const result = await signIn("credentials", {
+    const existingCoords = getCachedClientCoords();
+    let result = await signIn("credentials", {
       email,
       password,
+      ...(existingCoords
+        ? { lat: String(existingCoords.lat), lng: String(existingCoords.lng) }
+        : {}),
       redirect: false,
     });
+
+    // If the company requires GPS geofence verification, automatically request browser
+    // location once and immediately retry sign-in with the captured coordinates.
+    if (
+      result?.error &&
+      normalizeSignInError(result.error).toLowerCase().includes("location permission (gps)")
+    ) {
+      try {
+        const coords = await requestBrowserGeoCoords();
+        result = await signIn("credentials", {
+          email,
+          password,
+          lat: String(coords.lat),
+          lng: String(coords.lng),
+          redirect: false,
+        });
+      } catch (geoErr: any) {
+        setError(
+          geoErr?.message ||
+            "Location permission (GPS) is required by your company. Please allow location access in your browser and try again.",
+        );
+        setLoading(false);
+        return;
+      }
+    }
 
     if (result?.error) {
       const message = normalizeSignInError(result.error);

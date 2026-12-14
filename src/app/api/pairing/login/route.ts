@@ -27,7 +27,22 @@ export async function GET(req: NextRequest) {
   const encodedTokenParam = encodeURIComponent(safeToken);
 
   try {
-    const proxyHeaders = buildSignedProxyClientHeaders(req.headers);
+    const rawLat = searchParams.get("lat");
+    const rawLng = searchParams.get("lng");
+    const parsedLat = rawLat !== null && rawLat !== "" ? Number(rawLat) : NaN;
+    const parsedLng = rawLng !== null && rawLng !== "" ? Number(rawLng) : NaN;
+    const geoHeaders: Record<string, string> =
+      Number.isFinite(parsedLat) && Number.isFinite(parsedLng)
+        ? {
+            "x-client-lat": String(parsedLat),
+            "x-client-lng": String(parsedLng),
+          }
+        : {};
+
+    const proxyHeaders = {
+      ...buildSignedProxyClientHeaders(req.headers),
+      ...geoHeaders,
+    };
 
     // ── Step 1: Validate pairing token ──────────────────────────────────────
     const validateUrl = `${backendUrl}/api/v1/pairing/validate/${encodedTokenParam}`;
@@ -40,7 +55,12 @@ export async function GET(req: NextRequest) {
       console.error("[PairingLogin] Step 1 failed:", validateRes.status);
       if (validateRes.status === 403) {
         const body = await validateRes.json().catch(() => ({}));
-        return renderAccessRestrictedHtml(body?.message, body?.detectedIp);
+        return renderAccessRestrictedHtml(
+          body?.message,
+          body?.detectedIp,
+          Boolean(body?.requireGps),
+          safeToken,
+        );
       }
       return redirectWithError(req, "pairing_expired");
     }
@@ -69,7 +89,12 @@ export async function GET(req: NextRequest) {
       console.error("[PairingLogin] Step 2 failed:", guestTokenRes.status);
       if (guestTokenRes.status === 403) {
         const body = await guestTokenRes.json().catch(() => ({}));
-        return renderAccessRestrictedHtml(body?.message, body?.detectedIp);
+        return renderAccessRestrictedHtml(
+          body?.message,
+          body?.detectedIp,
+          Boolean(body?.requireGps),
+          safeToken,
+        );
       }
       return redirectWithError(req, "pairing_failed");
     }
@@ -189,11 +214,53 @@ function escapeHtml(raw: string): string {
     .replace(/'/g, "&#39;");
 }
 
-function renderAccessRestrictedHtml(reason?: string, detectedIp?: string): NextResponse {
+function renderAccessRestrictedHtml(
+  reason?: string,
+  detectedIp?: string,
+  requireGps = false,
+  token?: string,
+): NextResponse {
   const safeReason = escapeHtml(
     reason || "This pairing session is restricted to the hotel's authorized network or location.",
   );
   const safeIp = detectedIp ? escapeHtml(detectedIp) : "";
+  const gpsSection =
+    requireGps && token
+      ? `<button id="gps-btn" type="button" style="margin-top:8px;padding:10px 18px;border:none;border-radius:8px;background:#1677ff;color:#fff;font-size:14px;font-weight:600;cursor:pointer;">Share Current Location &amp; Connect</button>
+         <p id="gps-err" style="color:#b91c1c;margin-top:10px;display:none;"></p>
+         <script>
+           document.getElementById('gps-btn').addEventListener('click', function () {
+             var btn = this;
+             var errEl = document.getElementById('gps-err');
+             btn.disabled = true;
+             btn.textContent = 'Detecting location...';
+             if (!navigator.geolocation) {
+               errEl.textContent = 'Geolocation is not supported on this device.';
+               errEl.style.display = 'block';
+               btn.disabled = false;
+               btn.textContent = 'Share Current Location & Connect';
+               return;
+             }
+             navigator.geolocation.getCurrentPosition(
+               function (pos) {
+                 var lat = pos.coords.latitude;
+                 var lng = pos.coords.longitude;
+                 try {
+                   sessionStorage.setItem('nobstacle_geo_coords_v1', JSON.stringify({ lat: lat, lng: lng, updatedAt: Date.now() }));
+                 } catch (e) {}
+                 window.location.replace('/api/pairing/login?token=' + encodeURIComponent(${JSON.stringify(token)}) + '&lat=' + encodeURIComponent(String(lat)) + '&lng=' + encodeURIComponent(String(lng)));
+               },
+               function (err) {
+                 errEl.textContent = (err && err.message) || 'Location permission was denied.';
+                 errEl.style.display = 'block';
+                 btn.disabled = false;
+                 btn.textContent = 'Share Current Location & Connect';
+               },
+               { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 }
+             );
+           });
+         </script>`
+      : "";
   const html = `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -231,7 +298,8 @@ function renderAccessRestrictedHtml(reason?: string, detectedIp?: string): NextR
     <h1>Access Restricted</h1>
     <p>${safeReason}</p>
     ${safeIp ? `<p>Detected IP: <code>${safeIp}</code></p>` : ""}
-    <p>Please connect this device to the authorized hotel Wi-Fi or contact reception.</p>
+    ${gpsSection}
+    <p style="margin-top:12px;">Please connect this device to the authorized hotel Wi-Fi or contact reception.</p>
   </div>
 </body>
 </html>`;

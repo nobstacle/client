@@ -63,6 +63,8 @@ export const authOptions: AuthOptions = {
       credentials: {
         email: { label: "Email", type: "text" },
         password: { label: "Password", type: "password" },
+        lat: { label: "Latitude", type: "text" },
+        lng: { label: "Longitude", type: "text" },
       },
       async authorize(credentials, req) {
         if (typeof credentials === "undefined") {
@@ -75,6 +77,22 @@ export const authOptions: AuthOptions = {
           }
 
           const proxyHeaders = buildSignedProxyClientHeaders(req?.headers as any);
+          const geoHeaders: Record<string, string> = {};
+          const parsedLat = Number((credentials as any)?.lat);
+          const parsedLng = Number((credentials as any)?.lng);
+          if (
+            (credentials as any)?.lat !== undefined &&
+            (credentials as any)?.lat !== "" &&
+            (credentials as any)?.lng !== undefined &&
+            (credentials as any)?.lng !== "" &&
+            Number.isFinite(parsedLat) &&
+            Number.isFinite(parsedLng)
+          ) {
+            geoHeaders["x-client-lat"] = String(parsedLat);
+            geoHeaders["x-client-lng"] = String(parsedLng);
+          }
+
+          const mergedHeaders = { ...proxyHeaders, ...geoHeaders };
 
           // Do not use the generated API client here: it calls getSession(),
           // which recursively invokes NextAuth while this credentials session
@@ -85,7 +103,7 @@ export const authOptions: AuthOptions = {
               emailOrUsername: credentials.email,
               password: credentials.password,
             },
-            Object.keys(proxyHeaders).length > 0 ? { headers: proxyHeaders } : undefined,
+            Object.keys(mergedHeaders).length > 0 ? { headers: mergedHeaders } : undefined,
           );
 
           if (typeof res !== "undefined") {

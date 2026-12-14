@@ -12,21 +12,73 @@ export interface ClientGeoCoords {
   updatedAt: number;
 }
 
-const GPS_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
+const GPS_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
+const GPS_STORAGE_KEY = "nobstacle_geo_coords_v1";
 let cachedCoords: ClientGeoCoords | null = null;
 
-export function getCachedClientCoords(): { lat: number; lng: number } | null {
-  if (!cachedCoords) return null;
-  if (Date.now() - cachedCoords.updatedAt > GPS_CACHE_TTL_MS) {
-    cachedCoords = null;
-    return null;
+function readCoordsFromStorage(): ClientGeoCoords | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.sessionStorage.getItem(GPS_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<ClientGeoCoords>;
+    if (
+      typeof parsed?.lat === "number" &&
+      typeof parsed?.lng === "number" &&
+      typeof parsed?.updatedAt === "number" &&
+      Number.isFinite(parsed.lat) &&
+      Number.isFinite(parsed.lng) &&
+      Date.now() - parsed.updatedAt <= GPS_CACHE_TTL_MS
+    ) {
+      return {
+        lat: parsed.lat,
+        lng: parsed.lng,
+        updatedAt: parsed.updatedAt,
+      };
+    }
+    window.sessionStorage.removeItem(GPS_STORAGE_KEY);
+  } catch {
+    // Ignore storage access errors (e.g., restricted WebView / private mode)
   }
-  return { lat: cachedCoords.lat, lng: cachedCoords.lng };
+  return null;
+}
+
+export function getCachedClientCoords(): { lat: number; lng: number } | null {
+  if (cachedCoords && Date.now() - cachedCoords.updatedAt <= GPS_CACHE_TTL_MS) {
+    return { lat: cachedCoords.lat, lng: cachedCoords.lng };
+  }
+
+  const fromStorage = readCoordsFromStorage();
+  if (fromStorage) {
+    cachedCoords = fromStorage;
+    return { lat: fromStorage.lat, lng: fromStorage.lng };
+  }
+
+  cachedCoords = null;
+  return null;
 }
 
 export function setCachedClientCoords(lat: number, lng: number): void {
-  if (Number.isFinite(lat) && Number.isFinite(lng)) {
-    cachedCoords = { lat, lng, updatedAt: Date.now() };
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+  const entry: ClientGeoCoords = { lat, lng, updatedAt: Date.now() };
+  cachedCoords = entry;
+  if (typeof window !== "undefined") {
+    try {
+      window.sessionStorage.setItem(GPS_STORAGE_KEY, JSON.stringify(entry));
+    } catch {
+      // Ignore storage errors
+    }
+  }
+}
+
+export function clearCachedClientCoords(): void {
+  cachedCoords = null;
+  if (typeof window !== "undefined") {
+    try {
+      window.sessionStorage.removeItem(GPS_STORAGE_KEY);
+    } catch {
+      // Ignore storage errors
+    }
   }
 }
 
@@ -48,7 +100,7 @@ export function requestBrowserGeoCoords(): Promise<{ lat: number; lng: number }>
       (err) => {
         reject(new Error(err?.message || "Location permission was denied"));
       },
-      { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 },
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 },
     );
   });
 }

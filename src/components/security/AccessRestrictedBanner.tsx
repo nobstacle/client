@@ -12,6 +12,7 @@ import { signOut } from "next-auth/react";
 import {
   ACCESS_RESTRICTED_EVENT,
   AccessRestrictedPayload,
+  clearCachedClientCoords,
   requestBrowserGeoCoords,
 } from "../../lib/access-restriction";
 
@@ -60,6 +61,7 @@ export const AccessRestrictedBanner: React.FC = () => {
   };
 
   const handleSignOut = async () => {
+    clearCachedClientCoords();
     setPayload(null);
     await signOut({ callbackUrl: "/signin" });
   };
